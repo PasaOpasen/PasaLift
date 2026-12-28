@@ -1,0 +1,90 @@
+package com.pasa.lift.domain
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertTrue
+
+class CatalogAndProfileTest {
+    @Test
+    fun mandatoryCatalogContainsAgreedExercises() {
+        val catalog = ExerciseCatalog()
+        val names = catalog.all().map { it.name }.toSet()
+        MandatoryExercises.names().forEach { name ->
+            assertTrue(name in names, name)
+        }
+        assertEquals(19, catalog.all().count { it.mandatory })
+        assertTrue(catalog.all().all { it.weightStepKg == 1.25 })
+    }
+
+    @Test
+    fun defaultModesMatchRequirements() {
+        val byId = ExerciseCatalog().all().associateBy { it.id }
+        assertEquals(TrainingMode.STRENGTH, byId.getValue(MandatoryExercises.SQUAT_LOW_BAR).defaultMode)
+        assertEquals(TrainingMode.STRENGTH, byId.getValue(MandatoryExercises.DEADLIFT_CONVENTIONAL).defaultMode)
+        assertEquals(TrainingMode.STRENGTH, byId.getValue(MandatoryExercises.BENCH).defaultMode)
+        assertEquals(TrainingMode.STRENGTH, byId.getValue(MandatoryExercises.PULLUP_PRONATED).defaultMode)
+        assertEquals(TrainingMode.STRENGTH, byId.getValue(MandatoryExercises.DIPS).defaultMode)
+        assertEquals(TrainingMode.VARIATION, byId.getValue(MandatoryExercises.SQUAT_HIGH_BAR).defaultMode)
+        assertEquals(TrainingMode.VOLUME, byId.getValue(MandatoryExercises.SQUAT_HACK).defaultMode)
+        assertEquals(TrainingMode.VOLUME, byId.getValue(MandatoryExercises.LEG_PRESS).defaultMode)
+        assertEquals(TrainingMode.VOLUME, byId.getValue(MandatoryExercises.LAT_PULLDOWN).defaultMode)
+    }
+
+    @Test
+    fun mandatoryExerciseCannotBeDeletedAndCanBeDisabled() {
+        val catalog = ExerciseCatalog()
+        val deleted = catalog.deleteCustom(MandatoryExercises.BENCH, confirmed = true)
+        assertIs<DomainResult.Err>(deleted)
+        val profile = ProfileRules.setDisabled(catalog, UserProfile(), MandatoryExercises.BENCH, true)
+        assertIs<DomainResult.Ok<UserProfile>>(profile)
+        assertTrue(MandatoryExercises.BENCH in profile.value.disabledExerciseIds)
+    }
+
+    @Test
+    fun customExerciseRejectsEmptyAndDuplicateNames() {
+        val catalog = ExerciseCatalog()
+        val empty = catalog.addCustom("  ", MovementPattern.CORE, emptySet(), TrainingMode.CORE_SKILL, FatigueCost.LOW, WeightAccounting.SIMPLE)
+        assertIs<DomainResult.Err>(empty)
+        val duplicate = catalog.addCustom("жим лёжа", MovementPattern.PRESS, setOf(Equipment.BARBELL), TrainingMode.VARIATION, FatigueCost.MEDIUM, WeightAccounting.EXTERNAL)
+        assertIs<DomainResult.Err>(duplicate)
+        val added = catalog.addCustom("планка", MovementPattern.CORE, emptySet(), TrainingMode.CORE_SKILL, FatigueCost.LOW, WeightAccounting.TIME)
+        assertIs<DomainResult.Ok<Exercise>>(added)
+        val unconfirmed = catalog.deleteCustom(added.value.id, confirmed = false)
+        assertIs<DomainResult.Err>(unconfirmed)
+        val confirmed = catalog.deleteCustom(added.value.id, confirmed = true)
+        assertIs<DomainResult.Ok<Unit>>(confirmed)
+    }
+
+    @Test
+    fun modeCanBeChangedAndCoreCannotBePriority() {
+        val catalog = ExerciseCatalog()
+        val changed = ProfileRules.changeMode(catalog, UserProfile(), MandatoryExercises.TRAP_BAR, TrainingMode.STRENGTH)
+        assertIs<DomainResult.Ok<UserProfile>>(changed)
+        assertEquals(TrainingMode.STRENGTH, catalog.withProfile(changed.value).first { it.id == MandatoryExercises.TRAP_BAR }.currentMode)
+
+        val core = catalog.addCustom("планка", MovementPattern.CORE, emptySet(), TrainingMode.CORE_SKILL, FatigueCost.LOW, WeightAccounting.TIME)
+        assertIs<DomainResult.Ok<Exercise>>(core)
+        val priority = ProfileRules.setPriorities(catalog, UserProfile(), listOf(core.value.id))
+        assertIs<DomainResult.Err>(priority)
+    }
+
+    @Test
+    fun disabledExerciseCannotBePriority() {
+        val catalog = ExerciseCatalog()
+        val disabled = ProfileRules.setDisabled(catalog, UserProfile(), MandatoryExercises.SQUAT_LOW_BAR, true)
+        assertIs<DomainResult.Ok<UserProfile>>(disabled)
+        val priority = ProfileRules.setPriorities(catalog, disabled.value, listOf(MandatoryExercises.SQUAT_LOW_BAR))
+        assertIs<DomainResult.Err>(priority)
+    }
+
+    @Test
+    fun unmarkedEquipmentMeansFullMandatorySet() {
+        val profile = UserProfile()
+        val bench = ExerciseCatalog().require(MandatoryExercises.BENCH)
+        assertTrue(EquipmentAvailability.isAvailable(bench, profile))
+        val withoutBar = profile.copy(availableEquipment = setOf(Equipment.PULLUP_BAR))
+        assertFalse(EquipmentAvailability.isAvailable(bench, withoutBar))
+    }
+}

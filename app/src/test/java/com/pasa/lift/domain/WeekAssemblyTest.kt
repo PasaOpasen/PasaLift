@@ -1,0 +1,139 @@
+package com.pasa.lift.domain
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertTrue
+
+class WeekAssemblyTest {
+    private fun readyProfile(days: Int = 3, priorities: List<String> = listOf(MandatoryExercises.SQUAT_LOW_BAR)): UserProfile {
+        val estimates = MandatoryExercises.all().associate { exercise ->
+            exercise.id to LiftEstimate(exercise.id, 160.0)
+        }
+        return UserProfile(
+            trainingDaysPerWeek = days,
+            bodyWeightKg = 82.0,
+            priorityExerciseIds = priorities,
+            estimates = estimates,
+        )
+    }
+
+    @Test
+    fun generatorRefusesHeavyProgramWithoutProfile() {
+        val result = WeekAssembler.assembleWeek(ExerciseCatalog(), UserProfile(), 1, 1)
+        assertIs<DomainResult.Err>(result)
+    }
+
+    @Test
+    fun threeDayWeekCoversPatternsAndKeepsConstraints() {
+        val result = WeekAssembler.assembleWeek(ExerciseCatalog(), readyProfile(), 1, 1)
+        assertIs<DomainResult.Ok<TrainingWeek>>(result)
+        val week = result.value
+        assertEquals(3, week.sessions.size)
+        val report = ConstraintChecker.check(week)
+        assertTrue(report.ok, report.violations.joinToString())
+        assertTrue(week.sessions.all { session -> session.exercises.all { it.rest.prescribedSeconds > 0 } })
+        val strength = week.sessions.flatMap { it.exercises }.filter { it.mode == TrainingMode.STRENGTH }
+        assertTrue(strength.isNotEmpty())
+        assertTrue(strength.all { exercise -> exercise.sets.any { it.kind == SetKind.WARMUP } })
+    }
+
+    @Test
+    fun templatesExistForTwoToSixDays() {
+        (2..6).forEach { days ->
+            val result = WeekAssembler.assembleWeek(ExerciseCatalog(), readyProfile(days), 1, 1)
+            assertIs<DomainResult.Ok<TrainingWeek>>(result)
+            assertEquals(days, result.value.sessions.size)
+            val report = ConstraintChecker.check(result.value)
+            assertTrue(report.ok, "days=$days ${report.violations}")
+        }
+    }
+
+    @Test
+    fun extraDaysDoNotIncreaseWeeklyVolume() {
+        val three = WeekAssembler.assembleWeek(ExerciseCatalog(), readyProfile(3), 1, 1)
+        val six = WeekAssembler.assembleWeek(ExerciseCatalog(), readyProfile(6), 1, 1)
+        assertIs<DomainResult.Ok<TrainingWeek>>(three)
+        assertIs<DomainResult.Ok<TrainingWeek>>(six)
+        assertTrue(six.value.workingSetCount <= three.value.workingSetCount)
+    }
+
+    @Test
+    fun deloadWeekIsLighter() {
+        val normal = WeekAssembler.assembleWeek(ExerciseCatalog(), readyProfile(), 1, 1)
+        val deload = WeekAssembler.assembleWeek(ExerciseCatalog(), readyProfile(), 1, 4)
+        assertIs<DomainResult.Ok<TrainingWeek>>(normal)
+        assertIs<DomainResult.Ok<TrainingWeek>>(deload)
+        assertTrue(deload.value.workingSetCount < normal.value.workingSetCount)
+        val topRpe = deload.value.sessions.flatMap { it.exercises }.flatMap { it.sets }
+            .filter { it.kind == SetKind.TOP }
+            .mapNotNull { it.targetRpe }
+        assertTrue(topRpe.all { it <= 7.0 })
+    }
+
+    @Test
+    fun onePriorityGetsTwoExposures() {
+        val result = WeekAssembler.assembleWeek(ExerciseCatalog(), readyProfile(), 1, 1)
+        assertIs<DomainResult.Ok<TrainingWeek>>(result)
+        val exposures = result.value.sessions.count { session ->
+            session.exercises.any { it.exerciseId == MandatoryExercises.SQUAT_LOW_BAR }
+        }
+        assertTrue(exposures >= 2)
+    }
+
+    @Test
+    fun threePrioritiesOfSamePatternBecomeVariations() {
+        val resolved = PriorityResolver.resolve(
+            ExerciseCatalog(),
+            readyProfile(
+                priorities = listOf(
+                    MandatoryExercises.SQUAT_LOW_BAR,
+                    MandatoryExercises.SQUAT_HIGH_BAR,
+                    MandatoryExercises.SQUAT_HATFIELD,
+                ),
+            ),
+        )
+        assertEquals(1, resolved.strengthIds.size)
+        assertEquals(2, resolved.variationIds.size)
+        assertTrue(resolved.messages.isNotEmpty())
+    }
+
+    @Test
+    fun missingEquipmentDoesNotInsertForeignPattern() {
+        val profile = readyProfile().copy(
+            availableEquipment = Equipment.entries.toSet() - Equipment.PULLUP_BAR,
+        )
+        val result = WeekAssembler.assembleWeek(ExerciseCatalog(), profile, 1, 1)
+        assertIs<DomainResult.Ok<TrainingWeek>>(result)
+        val pullups = result.value.sessions.flatMap { it.exercises }.filter {
+            it.exerciseId.startsWith("pullup")
+        }
+        assertTrue(pullups.isEmpty())
+        assertTrue(result.value.sessions.flatMap { it.exercises }.any { it.exerciseId == MandatoryExercises.LAT_PULLDOWN })
+    }
+
+    @Test
+    fun manualEditRechecksConstraints() {
+        val assembled = WeekAssembler.assembleWeek(ExerciseCatalog(), readyProfile(), 1, 1)
+        assertIs<DomainResult.Ok<TrainingWeek>>(assembled)
+        val edited = WeekAssembler.shiftDay(assembled.value, 1, 1)
+        assertIs<DomainResult.Ok<TrainingWeek>>(edited)
+        assertTrue(edited.value.messages.isNotEmpty() || ConstraintChecker.check(edited.value).ok)
+    }
+
+    @Test
+    fun calibrationWeekWhenPriorityHasNoMax() {
+        val profile = UserProfile(
+            trainingDaysPerWeek = 3,
+            bodyWeightKg = 80.0,
+            priorityExerciseIds = listOf(MandatoryExercises.BENCH),
+        )
+        val result = WeekAssembler.assembleWeek(ExerciseCatalog(), profile, 1, 1)
+        assertIs<DomainResult.Ok<TrainingWeek>>(result)
+        assertTrue(result.value.calibrationOnly)
+        assertTrue(
+            result.value.sessions.flatMap { it.exercises }
+                .any { exercise -> exercise.sets.any { it.kind == SetKind.CALIBRATION } },
+        )
+    }
+}

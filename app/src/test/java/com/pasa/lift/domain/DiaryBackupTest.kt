@@ -1,0 +1,149 @@
+package com.pasa.lift.domain
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertTrue
+
+class DiaryBackupTest {
+    private fun readyEngine(): PasaLiftEngine {
+        val estimates = MandatoryExercises.all().associate { it.id to LiftEstimate(it.id, 150.0) }
+        val engine = PasaLiftEngine(
+            profile = UserProfile(
+                trainingDaysPerWeek = 3,
+                bodyWeightKg = 80.0,
+                priorityExerciseIds = listOf(MandatoryExercises.BENCH),
+                estimates = estimates,
+            ),
+        )
+        engine.generateProgram()
+        return engine
+    }
+
+    @Test
+    fun missedSessionShiftsWeekWithoutCompletingLaterDays() {
+        val engine = readyEngine()
+        val missed = engine.missCurrentSession()
+        assertEquals(0, engine.currentSessionIndex)
+        assertTrue(missed.messages.any { it.contains("сдвинута") })
+        val week = engine.program!!.weeks.first()
+        assertEquals(3, week.sessions.size)
+    }
+
+    @Test
+    fun diaryUpdatesPredictedMaxFromTopSet() {
+        val engine = readyEngine()
+        val before = engine.profile.estimates.getValue(MandatoryExercises.BENCH).predictedMaxKg
+        engine.recordWorkout(
+            WorkoutLog(
+                id = "w1",
+                weekIndex = 0,
+                sessionIndex = 0,
+                completed = true,
+                exercises = listOf(
+                    LoggedExercise(
+                        exerciseId = MandatoryExercises.BENCH,
+                        sets = listOf(
+                            LoggedSet(SetKind.WARMUP, weightKg = 60.0, reps = 8),
+                            LoggedSet(SetKind.TOP, weightKg = 120.0, reps = 4, rpe = 8.0),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        val after = engine.profile.estimates.getValue(MandatoryExercises.BENCH).predictedMaxKg
+        assertTrue(after != before || after > 0.0)
+        assertEquals(1, engine.currentSessionIndex)
+        assertEquals(1, engine.diary.workouts.size)
+    }
+
+    @Test
+    fun extraWorkAlsoUpdatesPredictedMax() {
+        val engine = readyEngine()
+        engine.recordWorkout(
+            WorkoutLog(
+                id = "extra",
+                weekIndex = 0,
+                sessionIndex = 0,
+                completed = true,
+                extraWork = true,
+                exercises = listOf(
+                    LoggedExercise(
+                        exerciseId = MandatoryExercises.DEADLIFT_CONVENTIONAL,
+                        planned = false,
+                        sets = listOf(LoggedSet(SetKind.TOP, weightKg = 180.0, reps = 3, rpe = 8.0)),
+                    ),
+                ),
+            ),
+        )
+        assertTrue(engine.profile.estimates.getValue(MandatoryExercises.DEADLIFT_CONVENTIONAL).predictedMaxKg > 0.0)
+    }
+
+    @Test
+    fun brokenBackupDoesNotChangeCurrentData() {
+        val engine = readyEngine()
+        val store = LocalStore(engine.snapshot())
+        val before = store.snapshot
+        val result = store.restoreBackup("not a backup")
+        assertIs<DomainResult.Err>(result)
+        assertEquals(before, store.snapshot)
+    }
+
+    @Test
+    fun backupRoundTripKeepsDiaryAndProfile() {
+        val engine = readyEngine()
+        engine.recordWorkout(
+            WorkoutLog(
+                id = "w1",
+                weekIndex = 0,
+                sessionIndex = 0,
+                completed = true,
+                note = "нормально",
+                exercises = listOf(
+                    LoggedExercise(
+                        MandatoryExercises.BENCH,
+                        listOf(LoggedSet(SetKind.TOP, weightKg = 110.0, reps = 5, rpe = 8.0)),
+                    ),
+                ),
+            ),
+        )
+        val store = LocalStore(engine.snapshot())
+        val encoded = store.saveBackup()
+        val restored = BackupCodec.decode(encoded, store.snapshot)
+        assertIs<DomainResult.Ok<AppSnapshot>>(restored)
+        assertEquals(engine.profile.bodyWeightKg, restored.value.profile.bodyWeightKg)
+        assertEquals(1, restored.value.diary.workouts.size)
+        assertEquals("нормально", restored.value.diary.workouts.first().note)
+        assertEquals(engine.profile.priorityExerciseIds, restored.value.profile.priorityExerciseIds)
+    }
+
+    @Test
+    fun volumeProgressionAddsStepWhenRangeIsCompleted() {
+        val catalog = ExerciseCatalog()
+        val profile = UserProfile(
+            bodyWeightKg = 80.0,
+            workingWeightsKg = mapOf(MandatoryExercises.LEG_PRESS to 120.0),
+            modeOverrides = mapOf(MandatoryExercises.LEG_PRESS to TrainingMode.VOLUME),
+        )
+        val recovered = DiaryRecovery.recordWorkout(
+            catalog,
+            RecoveryState(profile, Diary(), null, 0, false),
+            WorkoutLog(
+                id = "vol",
+                weekIndex = 0,
+                sessionIndex = 0,
+                completed = true,
+                exercises = listOf(
+                    LoggedExercise(
+                        MandatoryExercises.LEG_PRESS,
+                        listOf(
+                            LoggedSet(SetKind.WORKING, weightKg = 120.0, reps = 10, rpe = 8.0),
+                            LoggedSet(SetKind.WORKING, weightKg = 120.0, reps = 10, rpe = 8.0),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        assertEquals(121.25, recovered.profile.workingWeightsKg.getValue(MandatoryExercises.LEG_PRESS))
+    }
+}

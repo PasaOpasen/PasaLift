@@ -39,7 +39,7 @@ class MainActivity : ComponentActivity() {
                             style = MaterialTheme.typography.headlineMedium,
                         )
                         Text(
-                            text = "Каркас приложения. Дневник и генератор программ появятся после согласования модели нагрузки.",
+                            text = "Доменный слой дневника и генератора программ уже собран. Экраны появятся после согласования интерфейса.",
                             style = MaterialTheme.typography.bodyLarge,
                             modifier = Modifier.padding(top = 12.dp),
                         )
