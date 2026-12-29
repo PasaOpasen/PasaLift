@@ -61,6 +61,25 @@ enum class ExerciseRole {
     PRIORITY,
 }
 
+enum class ExerciseCategory {
+    PRESS,
+    PULL,
+    POSTERIOR,
+    SQUAT,
+    OTHER,
+}
+
+enum class InfluenceLevel {
+    LOW,
+    MEDIUM,
+    HIGH,
+}
+
+data class CategoryLoad(
+    val category: ExerciseCategory,
+    val influence: InfluenceLevel,
+)
+
 data class Exercise(
     val id: String,
     val name: String,
@@ -73,7 +92,17 @@ data class Exercise(
     val accounting: WeightAccounting,
     val mandatory: Boolean,
     val disabled: Boolean = false,
-)
+    val categories: List<CategoryLoad> = emptyList(),
+) {
+    fun primaryCategory(): ExerciseCategory {
+        return categories.maxByOrNull { it.influence.ordinal }?.category
+            ?: CategoryRules.defaultCategory(pattern)
+    }
+
+    fun influenceIn(category: ExerciseCategory): InfluenceLevel? {
+        return categories.firstOrNull { it.category == category }?.influence
+    }
+}
 
 data class RestPrescription(
     val minSeconds: Int,

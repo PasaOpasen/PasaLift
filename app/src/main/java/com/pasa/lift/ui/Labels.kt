@@ -1,5 +1,6 @@
 package com.pasa.lift.ui
 
+import com.pasa.lift.domain.ExerciseCategory
 import com.pasa.lift.domain.Equipment
 import com.pasa.lift.domain.ExerciseRole
 import com.pasa.lift.domain.FatigueCost
@@ -13,6 +14,8 @@ object Labels {
     val weekdays = listOf("пн", "вт", "ср", "чт", "пт", "сб", "вс")
 
     fun weekday(index: Int): String = weekdays.getOrElse(index) { "день" }
+
+    fun category(category: ExerciseCategory): String = com.pasa.lift.domain.CategoryRules.label(category)
 
     fun pattern(pattern: MovementPattern): String = when (pattern) {
         MovementPattern.SQUAT -> "присед"

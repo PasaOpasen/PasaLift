@@ -1,0 +1,262 @@
+{
+  "exercises": [
+    {
+      "id": "deadlift_conventional",
+      "name": "становая тяга классическая",
+      "pattern": "FLOOR_PULL",
+      "equipment": ["BARBELL"],
+      "defaultMode": "STRENGTH",
+      "fatigueCost": "HIGH",
+      "accounting": "EXTERNAL",
+      "mandatory": true,
+      "categories": [
+        { "category": "POSTERIOR", "influence": "HIGH" },
+        { "category": "PULL", "influence": "MEDIUM" },
+        { "category": "SQUAT", "influence": "LOW" }
+      ]
+    },
+    {
+      "id": "deadlift_sumo",
+      "name": "становая тяга сумо",
+      "pattern": "FLOOR_PULL",
+      "equipment": ["BARBELL"],
+      "defaultMode": "VARIATION",
+      "fatigueCost": "HIGH",
+      "accounting": "EXTERNAL",
+      "mandatory": true,
+      "categories": [
+        { "category": "POSTERIOR", "influence": "HIGH" },
+        { "category": "SQUAT", "influence": "MEDIUM" },
+        { "category": "PULL", "influence": "LOW" }
+      ]
+    },
+    {
+      "id": "rdl",
+      "name": "румынская тяга",
+      "pattern": "HINGE",
+      "equipment": ["BARBELL"],
+      "defaultMode": "VARIATION",
+      "fatigueCost": "MEDIUM",
+      "accounting": "EXTERNAL",
+      "mandatory": true,
+      "categories": [
+        { "category": "POSTERIOR", "influence": "HIGH" },
+        { "category": "PULL", "influence": "MEDIUM" }
+      ]
+    },
+    {
+      "id": "rdl_tbar",
+      "name": "румынская тяга с Т-грифом",
+      "pattern": "HINGE",
+      "equipment": ["T_BAR"],
+      "defaultMode": "VARIATION",
+      "fatigueCost": "MEDIUM",
+      "accounting": "EXTERNAL",
+      "mandatory": true,
+      "categories": [
+        { "category": "POSTERIOR", "influence": "MEDIUM" },
+        { "category": "PULL", "influence": "LOW" }
+      ]
+    },
+    {
+      "id": "trap_bar_deadlift",
+      "name": "тяга с трэп-грифом",
+      "pattern": "FLOOR_PULL",
+      "equipment": ["TRAP_BAR"],
+      "defaultMode": "VARIATION",
+      "fatigueCost": "MEDIUM",
+      "accounting": "EXTERNAL",
+      "mandatory": true,
+      "categories": [
+        { "category": "POSTERIOR", "influence": "HIGH" },
+        { "category": "SQUAT", "influence": "MEDIUM" },
+        { "category": "PULL", "influence": "LOW" }
+      ]
+    },
+    {
+      "id": "squat_high_bar",
+      "name": "приседания с высоким грифом",
+      "pattern": "SQUAT",
+      "equipment": ["BARBELL"],
+      "defaultMode": "VARIATION",
+      "fatigueCost": "HIGH",
+      "accounting": "EXTERNAL",
+      "mandatory": true,
+      "categories": [
+        { "category": "SQUAT", "influence": "HIGH" }
+      ]
+    },
+    {
+      "id": "squat_low_bar",
+      "name": "приседания с низким грифом",
+      "pattern": "SQUAT",
+      "equipment": ["BARBELL"],
+      "defaultMode": "STRENGTH",
+      "fatigueCost": "HIGH",
+      "accounting": "EXTERNAL",
+      "mandatory": true,
+      "categories": [
+        { "category": "SQUAT", "influence": "HIGH" },
+        { "category": "POSTERIOR", "influence": "LOW" }
+      ]
+    },
+    {
+      "id": "squat_hatfield",
+      "name": "приседания Хетфилда",
+      "pattern": "SQUAT",
+      "equipment": ["BARBELL"],
+      "defaultMode": "VARIATION",
+      "fatigueCost": "HIGH",
+      "accounting": "EXTERNAL",
+      "mandatory": true,
+      "categories": [
+        { "category": "SQUAT", "influence": "MEDIUM" }
+      ]
+    },
+    {
+      "id": "squat_zercher",
+      "name": "приседания Зерчера",
+      "pattern": "SQUAT",
+      "equipment": ["BARBELL"],
+      "defaultMode": "VARIATION",
+      "fatigueCost": "HIGH",
+      "accounting": "EXTERNAL",
+      "mandatory": true,
+      "categories": [
+        { "category": "SQUAT", "influence": "MEDIUM" },
+        { "category": "POSTERIOR", "influence": "HIGH" }
+      ]
+    },
+    {
+      "id": "squat_hack",
+      "name": "приседания в гакк-тренажёре",
+      "pattern": "SQUAT",
+      "equipment": ["HACK_MACHINE"],
+      "defaultMode": "VOLUME",
+      "fatigueCost": "MEDIUM",
+      "accounting": "EXTERNAL",
+      "mandatory": true,
+      "categories": [
+        { "category": "SQUAT", "influence": "HIGH" }
+      ]
+    },
+    {
+      "id": "pullup_pronated",
+      "name": "подтягивания прямым хватом",
+      "pattern": "VERTICAL_PULL",
+      "equipment": ["PULLUP_BAR"],
+      "defaultMode": "STRENGTH",
+      "fatigueCost": "MEDIUM",
+      "accounting": "BODYWEIGHT_PLUS_LOAD",
+      "mandatory": true,
+      "categories": [
+        { "category": "PULL", "influence": "HIGH" }
+      ]
+    },
+    {
+      "id": "pullup_supinated",
+      "name": "подтягивания обратным хватом",
+      "pattern": "VERTICAL_PULL",
+      "equipment": ["PULLUP_BAR"],
+      "defaultMode": "VARIATION",
+      "fatigueCost": "MEDIUM",
+      "accounting": "BODYWEIGHT_PLUS_LOAD",
+      "mandatory": true,
+      "categories": [
+        { "category": "PULL", "influence": "MEDIUM" }
+      ]
+    },
+    {
+      "id": "pullup_neutral",
+      "name": "подтягивания нейтральным хватом",
+      "pattern": "VERTICAL_PULL",
+      "equipment": ["PULLUP_BAR"],
+      "defaultMode": "VARIATION",
+      "fatigueCost": "MEDIUM",
+      "accounting": "BODYWEIGHT_PLUS_LOAD",
+      "mandatory": true,
+      "categories": [
+        { "category": "PULL", "influence": "MEDIUM" }
+      ]
+    },
+    {
+      "id": "lat_pulldown",
+      "name": "тяга верхнего блока",
+      "pattern": "VERTICAL_PULL",
+      "equipment": ["LAT_PULLDOWN"],
+      "defaultMode": "VOLUME",
+      "fatigueCost": "MEDIUM",
+      "accounting": "EXTERNAL",
+      "mandatory": true,
+      "categories": [
+        { "category": "PULL", "influence": "HIGH" }
+      ]
+    },
+    {
+      "id": "barbell_row_floor",
+      "name": "тяга к поясу с пола",
+      "pattern": "HORIZONTAL_PULL",
+      "equipment": ["BARBELL", "FLOOR_ROW_SPACE"],
+      "defaultMode": "VARIATION",
+      "fatigueCost": "MEDIUM",
+      "accounting": "EXTERNAL",
+      "mandatory": true,
+      "categories": [
+        { "category": "PULL", "influence": "HIGH" },
+        { "category": "POSTERIOR", "influence": "MEDIUM" }
+      ]
+    },
+    {
+      "id": "bench_press",
+      "name": "жим лёжа",
+      "pattern": "PRESS",
+      "equipment": ["BARBELL"],
+      "defaultMode": "STRENGTH",
+      "fatigueCost": "HIGH",
+      "accounting": "EXTERNAL",
+      "mandatory": true,
+      "categories": [
+        { "category": "PRESS", "influence": "HIGH" }
+      ]
+    },
+    {
+      "id": "bench_press_pause",
+      "name": "жим лёжа с паузой",
+      "pattern": "PRESS",
+      "equipment": ["BARBELL"],
+      "defaultMode": "STRENGTH",
+      "fatigueCost": "HIGH",
+      "accounting": "EXTERNAL",
+      "mandatory": true,
+      "categories": [
+        { "category": "PRESS", "influence": "HIGH" }
+      ]
+    },
+    {
+      "id": "dips",
+      "name": "отжимания на брусьях",
+      "pattern": "PRESS",
+      "equipment": ["DIP_BARS"],
+      "defaultMode": "STRENGTH",
+      "fatigueCost": "HIGH",
+      "accounting": "BODYWEIGHT_PLUS_LOAD",
+      "mandatory": true,
+      "categories": [
+        { "category": "PRESS", "influence": "HIGH" }
+      ]
+    },
+    {
+      "id": "leg_press",
+      "name": "жим ногами",
+      "pattern": "SQUAT",
+      "equipment": ["LEG_PRESS"],
+      "defaultMode": "VOLUME",
+      "fatigueCost": "MEDIUM",
+      "accounting": "EXTERNAL",
+      "mandatory": true,
+      "categories": [
+        { "category": "SQUAT", "influence": "MEDIUM" }
+      ]
+    }
+  ]
+}

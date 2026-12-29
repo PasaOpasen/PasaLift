@@ -51,6 +51,7 @@ class ExerciseCatalog(
             fatigueCost = fatigueCost,
             accounting = accounting,
             mandatory = false,
+            categories = CategoryRules.defaultLoads(pattern, fatigueCost),
         )
         exercises[exercise.id] = exercise
         return DomainResult.Ok(exercise)
@@ -105,7 +106,15 @@ class ExerciseCatalog(
         exercises.clear()
         items.forEach { exercises[it.id] = it }
         MandatoryExercises.all().forEach { mandatory ->
-            exercises.putIfAbsent(mandatory.id, mandatory)
+            val current = exercises[mandatory.id]
+            exercises[mandatory.id] = if (current == null) {
+                mandatory
+            } else {
+                current.copy(
+                    categories = current.categories.ifEmpty { mandatory.categories },
+                    mandatory = true,
+                )
+            }
         }
     }
 }
@@ -131,49 +140,19 @@ object MandatoryExercises {
     const val DIPS = "dips"
     const val LEG_PRESS = "leg_press"
 
-    fun all(): List<Exercise> = listOf(
-        mandatory(DEADLIFT_CONVENTIONAL, "становая тяга классическая", MovementPattern.FLOOR_PULL, setOf(Equipment.BARBELL), TrainingMode.STRENGTH, FatigueCost.HIGH, WeightAccounting.EXTERNAL),
-        mandatory(DEADLIFT_SUMO, "становая тяга сумо", MovementPattern.FLOOR_PULL, setOf(Equipment.BARBELL), TrainingMode.VARIATION, FatigueCost.HIGH, WeightAccounting.EXTERNAL),
-        mandatory(RDL, "румынская тяга", MovementPattern.HINGE, setOf(Equipment.BARBELL), TrainingMode.VARIATION, FatigueCost.MEDIUM, WeightAccounting.EXTERNAL),
-        mandatory(RDL_TBAR, "румынская тяга с Т-грифом", MovementPattern.HINGE, setOf(Equipment.T_BAR), TrainingMode.VARIATION, FatigueCost.MEDIUM, WeightAccounting.EXTERNAL),
-        mandatory(TRAP_BAR, "тяга с трэп-грифом", MovementPattern.FLOOR_PULL, setOf(Equipment.TRAP_BAR), TrainingMode.VARIATION, FatigueCost.MEDIUM, WeightAccounting.EXTERNAL),
-        mandatory(SQUAT_HIGH_BAR, "приседания с высоким грифом", MovementPattern.SQUAT, setOf(Equipment.BARBELL), TrainingMode.VARIATION, FatigueCost.HIGH, WeightAccounting.EXTERNAL),
-        mandatory(SQUAT_LOW_BAR, "приседания с низким грифом", MovementPattern.SQUAT, setOf(Equipment.BARBELL), TrainingMode.STRENGTH, FatigueCost.HIGH, WeightAccounting.EXTERNAL),
-        mandatory(SQUAT_HATFIELD, "приседания Хетфилда", MovementPattern.SQUAT, setOf(Equipment.BARBELL), TrainingMode.VARIATION, FatigueCost.MEDIUM, WeightAccounting.EXTERNAL),
-        mandatory(SQUAT_ZERCHER, "приседания Зерчера", MovementPattern.SQUAT, setOf(Equipment.BARBELL), TrainingMode.VARIATION, FatigueCost.MEDIUM, WeightAccounting.EXTERNAL),
-        mandatory(SQUAT_HACK, "приседания в гакк-тренажёре", MovementPattern.SQUAT, setOf(Equipment.HACK_MACHINE), TrainingMode.VOLUME, FatigueCost.LOW, WeightAccounting.EXTERNAL),
-        mandatory(PULLUP_PRONATED, "подтягивания прямым хватом", MovementPattern.VERTICAL_PULL, setOf(Equipment.PULLUP_BAR), TrainingMode.STRENGTH, FatigueCost.MEDIUM, WeightAccounting.BODYWEIGHT_PLUS_LOAD),
-        mandatory(PULLUP_SUPINATED, "подтягивания обратным хватом", MovementPattern.VERTICAL_PULL, setOf(Equipment.PULLUP_BAR), TrainingMode.VARIATION, FatigueCost.MEDIUM, WeightAccounting.BODYWEIGHT_PLUS_LOAD),
-        mandatory(PULLUP_NEUTRAL, "подтягивания нейтральным хватом", MovementPattern.VERTICAL_PULL, setOf(Equipment.PULLUP_BAR), TrainingMode.VARIATION, FatigueCost.MEDIUM, WeightAccounting.BODYWEIGHT_PLUS_LOAD),
-        mandatory(LAT_PULLDOWN, "тяга верхнего блока", MovementPattern.VERTICAL_PULL, setOf(Equipment.LAT_PULLDOWN), TrainingMode.VOLUME, FatigueCost.LOW, WeightAccounting.EXTERNAL),
-        mandatory(BARBELL_ROW, "тяга к поясу с пола", MovementPattern.HORIZONTAL_PULL, setOf(Equipment.BARBELL, Equipment.FLOOR_ROW_SPACE), TrainingMode.VARIATION, FatigueCost.MEDIUM, WeightAccounting.EXTERNAL),
-        mandatory(BENCH, "жим лёжа", MovementPattern.PRESS, setOf(Equipment.BARBELL), TrainingMode.STRENGTH, FatigueCost.MEDIUM, WeightAccounting.EXTERNAL),
-        mandatory(BENCH_PAUSE, "жим лёжа с паузой", MovementPattern.PRESS, setOf(Equipment.BARBELL), TrainingMode.VARIATION, FatigueCost.MEDIUM, WeightAccounting.EXTERNAL),
-        mandatory(DIPS, "отжимания на брусьях", MovementPattern.PRESS, setOf(Equipment.DIP_BARS), TrainingMode.STRENGTH, FatigueCost.MEDIUM, WeightAccounting.BODYWEIGHT_PLUS_LOAD),
-        mandatory(LEG_PRESS, "жим ногами", MovementPattern.SQUAT, setOf(Equipment.LEG_PRESS), TrainingMode.VOLUME, FatigueCost.LOW, WeightAccounting.EXTERNAL),
-    )
+    fun all(): List<Exercise> = ExerciseJsonSource.exercises()
 
     fun names(): List<String> = all().map { it.name }
+}
 
-    private fun mandatory(
-        id: String,
-        name: String,
-        pattern: MovementPattern,
-        equipment: Set<Equipment>,
-        mode: TrainingMode,
-        fatigue: FatigueCost,
-        accounting: WeightAccounting,
-    ) = Exercise(
-        id = id,
-        name = name,
-        pattern = pattern,
-        equipment = equipment,
-        defaultMode = mode,
-        currentMode = mode,
-        fatigueCost = fatigue,
-        accounting = accounting,
-        mandatory = true,
-    )
+object ExerciseJsonSource {
+    @Volatile
+    var text: String? = null
+
+    fun exercises(): List<Exercise> {
+        val payload = text
+        return if (payload.isNullOrBlank()) ExerciseJson.loadDefault() else ExerciseJson.parse(payload)
+    }
 }
 
 object EquipmentAvailability {

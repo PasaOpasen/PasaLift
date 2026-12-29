@@ -7,7 +7,7 @@ data class ConstraintReport(
 }
 
 object ConstraintChecker {
-    fun check(week: TrainingWeek): ConstraintReport {
+    fun check(week: TrainingWeek, catalog: ExerciseCatalog? = null): ConstraintReport {
         val violations = mutableListOf<String>()
         violations += heavyFloorPulls(week)
         violations += squatAndDeadliftSpacing(week)
@@ -17,6 +17,7 @@ object ConstraintChecker {
         violations += restPresent(week)
         violations += warmupMarked(week)
         violations += volumeCeilings(week)
+        violations += categoryCeilings(week, catalog)
         return ConstraintReport(violations)
     }
 
@@ -151,5 +152,13 @@ object ConstraintChecker {
             }
         }
         return violations
+    }
+
+    private fun categoryCeilings(week: TrainingWeek, catalog: ExerciseCatalog?): List<String> {
+        if (catalog == null) return emptyList()
+        return week.sessions.flatMap { session ->
+            val exercises = session.exercises.mapNotNull { planned -> catalog.get(planned.exerciseId) }
+            CategoryRules.checkSession(exercises)
+        }.distinct()
     }
 }

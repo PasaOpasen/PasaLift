@@ -71,6 +71,15 @@ android {
     }
 }
 
+tasks.register<Copy>("copyExercisesJson") {
+    from(rootProject.file("exercises.json"))
+    into(layout.projectDirectory.dir("src/main/assets"))
+}
+
+tasks.named("preBuild") {
+    dependsOn("copyExercisesJson")
+}
+
 android.applicationVariants.configureEach {
     outputs.configureEach {
         (this as com.android.build.gradle.internal.api.BaseVariantOutputImpl)

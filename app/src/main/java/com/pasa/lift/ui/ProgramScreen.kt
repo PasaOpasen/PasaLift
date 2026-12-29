@@ -20,6 +20,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.pasa.lift.domain.CategoryRules
 import com.pasa.lift.domain.EquipmentAvailability
 
 @Composable
@@ -58,34 +59,55 @@ fun ProgramScreen(viewModel: PasaLiftViewModel, modifier: Modifier = Modifier) {
                     )
                 }
             }
-            session.exercises.forEachIndexed { exerciseIndex, exercise ->
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
-                    Text(exercise.name, style = MaterialTheme.typography.titleSmall)
-                    Text("${Labels.role(exercise.role)} · ${Labels.mode(exercise.mode)} · отдых ${Labels.rest(exercise.rest.prescribedSeconds)}")
-                    exercise.substitutedFromName?.let { Text("Замена вместо «$it»") }
-                    exercise.sets.forEachIndexed { setIndex, set ->
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text(Labels.plannedSet(set), modifier = Modifier.weight(1f))
-                            TextButton(onClick = { viewModel.removeSet(sessionIndex, exerciseIndex, setIndex) }) {
-                                Text("Убрать")
-                            }
-                        }
-                    }
-                    TextButton(onClick = { replaceKey = sessionIndex to exerciseIndex }) {
-                        Text("Заменить упражнение")
-                    }
-                    if (replaceKey == sessionIndex to exerciseIndex) {
-                        state.exercises.filter {
-                            it.pattern == exercise.pattern &&
-                                EquipmentAvailability.isAvailable(it, state.snapshot.profile)
-                        }.forEach { candidate ->
-                            TextButton(onClick = {
-                                viewModel.replaceExercise(sessionIndex, exerciseIndex, candidate.id)
-                                replaceKey = null
-                            }) { Text(candidate.name) }
-                        }
-                    }
+            CategoryRules.displayOrder.forEach { category ->
+                val grouped = session.exercises.mapIndexed { index, planned -> index to planned }.filter { (_, planned) ->
+                    val source = state.exercises.firstOrNull { it.id == planned.exerciseId }
+                    (source?.primaryCategory() ?: CategoryRules.defaultCategory(planned.pattern)) == category
                 }
+                if (grouped.isEmpty()) return@forEach
+                Text(Labels.category(category))
+                grouped.forEach { (exerciseIndex, exercise) ->
+                    ProgramExercise(viewModel, state, sessionIndex, exerciseIndex, exercise, replaceKey) { replaceKey = it }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProgramExercise(
+    viewModel: PasaLiftViewModel,
+    state: LiftUiState,
+    sessionIndex: Int,
+    exerciseIndex: Int,
+    exercise: com.pasa.lift.domain.PlannedExercise,
+    replaceKey: Pair<Int, Int>?,
+    onReplaceKey: (Pair<Int, Int>?) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
+        Text(exercise.name, style = MaterialTheme.typography.titleSmall)
+        Text("${Labels.role(exercise.role)} · ${Labels.mode(exercise.mode)} · отдых ${Labels.rest(exercise.rest.prescribedSeconds)}")
+        exercise.substitutedFromName?.let { Text("Замена вместо «$it»") }
+        exercise.sets.forEachIndexed { setIndex, set ->
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(Labels.plannedSet(set), modifier = Modifier.weight(1f))
+                TextButton(onClick = { viewModel.removeSet(sessionIndex, exerciseIndex, setIndex) }) {
+                    Text("Убрать")
+                }
+            }
+        }
+        TextButton(onClick = { onReplaceKey(sessionIndex to exerciseIndex) }) {
+            Text("Заменить упражнение")
+        }
+        if (replaceKey == sessionIndex to exerciseIndex) {
+            state.exercises.filter {
+                it.pattern == exercise.pattern &&
+                    EquipmentAvailability.isAvailable(it, state.snapshot.profile)
+            }.forEach { candidate ->
+                TextButton(onClick = {
+                    viewModel.replaceExercise(sessionIndex, exerciseIndex, candidate.id)
+                    onReplaceKey(null)
+                }) { Text(candidate.name) }
             }
         }
     }

@@ -80,7 +80,7 @@ class PasaLiftEngine(
 
     fun removeSet(sessionIndex: Int, exerciseIndex: Int, setIndex: Int): DomainResult<TrainingWeek> {
         val week = currentWeek() ?: return DomainResult.Err("Программа ещё не собрана.")
-        return when (val result = WeekAssembler.removeSet(week, sessionIndex, exerciseIndex, setIndex)) {
+        return when (val result = WeekAssembler.removeSet(week, sessionIndex, exerciseIndex, setIndex, catalog)) {
             is DomainResult.Ok -> {
                 replaceCurrentWeek(result.value)
                 result
@@ -91,7 +91,7 @@ class PasaLiftEngine(
 
     fun shiftDay(sessionIndex: Int, newWeekday: Int): DomainResult<TrainingWeek> {
         val week = currentWeek() ?: return DomainResult.Err("Программа ещё не собрана.")
-        return when (val result = WeekAssembler.shiftDay(week, sessionIndex, newWeekday)) {
+        return when (val result = WeekAssembler.shiftDay(week, sessionIndex, newWeekday, catalog)) {
             is DomainResult.Ok -> {
                 replaceCurrentWeek(result.value)
                 result

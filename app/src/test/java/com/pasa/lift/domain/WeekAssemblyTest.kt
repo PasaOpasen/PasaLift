@@ -44,8 +44,12 @@ class WeekAssemblyTest {
             val result = WeekAssembler.assembleWeek(ExerciseCatalog(), readyProfile(days), 1, 1)
             assertIs<DomainResult.Ok<TrainingWeek>>(result)
             assertEquals(days, result.value.sessions.size)
-            val report = ConstraintChecker.check(result.value)
+            val report = ConstraintChecker.check(result.value, ExerciseCatalog())
             assertTrue(report.ok, "days=$days ${report.violations}")
+            assertTrue(
+                result.value.sessions.flatMap { it.exercises }.any { it.pattern == MovementPattern.HINGE },
+                "days=$days hinge missing",
+            )
         }
     }
 

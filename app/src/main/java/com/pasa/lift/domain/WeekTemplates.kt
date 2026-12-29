@@ -40,14 +40,13 @@ object WeekTemplates {
             slot(MovementPattern.SQUAT, ExerciseRole.HEAVY, MandatoryExercises.SQUAT_LOW_BAR),
             slot(MovementPattern.PRESS, ExerciseRole.HEAVY, MandatoryExercises.BENCH),
             slot(MovementPattern.VERTICAL_PULL, ExerciseRole.PRIORITY, MandatoryExercises.PULLUP_PRONATED),
-            slot(MovementPattern.HORIZONTAL_PULL, ExerciseRole.VARIATION, MandatoryExercises.BARBELL_ROW),
+            slot(MovementPattern.HINGE, ExerciseRole.VARIATION, MandatoryExercises.RDL),
         ),
         listOf(
             slot(MovementPattern.FLOOR_PULL, ExerciseRole.HEAVY, MandatoryExercises.DEADLIFT_CONVENTIONAL),
             slot(MovementPattern.PRESS, ExerciseRole.VARIATION, MandatoryExercises.DIPS),
             slot(MovementPattern.SQUAT, ExerciseRole.VARIATION, MandatoryExercises.SQUAT_HIGH_BAR),
-            slot(MovementPattern.HINGE, ExerciseRole.VARIATION, MandatoryExercises.RDL),
-            slot(MovementPattern.VERTICAL_PULL, ExerciseRole.VOLUME, MandatoryExercises.LAT_PULLDOWN),
+            slot(MovementPattern.HORIZONTAL_PULL, ExerciseRole.VARIATION, MandatoryExercises.BARBELL_ROW),
         ),
     )
 

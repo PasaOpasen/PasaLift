@@ -24,6 +24,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.pasa.lift.domain.CategoryRules
 import com.pasa.lift.domain.Exercise
 import com.pasa.lift.domain.MovementPattern
 import com.pasa.lift.domain.TrainingMode
@@ -47,38 +48,21 @@ fun CatalogScreen(viewModel: PasaLiftViewModel, modifier: Modifier = Modifier) {
     ) {
         Text("Каталог", style = MaterialTheme.typography.headlineSmall)
         Text("Обязательное упражнение можно выключить. Удалить его нельзя.")
-        state.exercises.forEach { exercise ->
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(exercise.name, style = MaterialTheme.typography.titleMedium)
-                        Text("${Labels.pattern(exercise.pattern)} · ${Labels.mode(exercise.currentMode)}")
-                    }
-                    Switch(
-                        checked = !exercise.disabled,
-                        onCheckedChange = { enabled -> viewModel.setDisabled(exercise.id, !enabled) },
-                    )
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    TrainingMode.entries.filter { mode ->
-                        exercise.pattern != MovementPattern.CORE || mode != TrainingMode.STRENGTH
-                    }.forEach { mode ->
-                        FilterChip(
-                            selected = exercise.currentMode == mode,
-                            onClick = { viewModel.changeMode(exercise.id, mode) },
-                            label = { Text(Labels.mode(mode)) },
-                        )
-                    }
-                }
-                if (!exercise.mandatory) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TextButton(onClick = {
-                            renameTarget = exercise
-                            renameValue = exercise.name
-                        }) { Text("Переименовать") }
-                        TextButton(onClick = { deleteTarget = exercise }) { Text("Удалить") }
-                    }
-                }
+        CategoryRules.displayOrder.forEach { category ->
+            val group = state.exercises.filter { it.primaryCategory() == category }
+            if (group.isEmpty()) return@forEach
+            Text(Labels.category(category), style = MaterialTheme.typography.titleMedium)
+            group.forEach { exercise ->
+                CatalogExercise(
+                    exercise = exercise,
+                    onDisabled = { disabled -> viewModel.setDisabled(exercise.id, disabled) },
+                    onMode = { mode -> viewModel.changeMode(exercise.id, mode) },
+                    onRename = {
+                        renameTarget = exercise
+                        renameValue = exercise.name
+                    },
+                    onDelete = { deleteTarget = exercise },
+                )
             }
         }
         Text("Добавить своё упражнение", style = MaterialTheme.typography.titleMedium)
@@ -141,5 +125,44 @@ fun CatalogScreen(viewModel: PasaLiftViewModel, modifier: Modifier = Modifier) {
             },
             dismissButton = { TextButton(onClick = { deleteTarget = null }) { Text("Отмена") } },
         )
+    }
+}
+
+@Composable
+private fun CatalogExercise(
+    exercise: Exercise,
+    onDisabled: (Boolean) -> Unit,
+    onMode: (TrainingMode) -> Unit,
+    onRename: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(exercise.name, style = MaterialTheme.typography.titleMedium)
+                Text("${Labels.pattern(exercise.pattern)} · ${Labels.mode(exercise.currentMode)}")
+            }
+            Switch(
+                checked = !exercise.disabled,
+                onCheckedChange = { enabled -> onDisabled(!enabled) },
+            )
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            TrainingMode.entries.filter { mode ->
+                exercise.pattern != MovementPattern.CORE || mode != TrainingMode.STRENGTH
+            }.forEach { mode ->
+                FilterChip(
+                    selected = exercise.currentMode == mode,
+                    onClick = { onMode(mode) },
+                    label = { Text(Labels.mode(mode)) },
+                )
+            }
+        }
+        if (!exercise.mandatory) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(onClick = onRename) { Text("Переименовать") }
+                TextButton(onClick = onDelete) { Text("Удалить") }
+            }
+        }
     }
 }

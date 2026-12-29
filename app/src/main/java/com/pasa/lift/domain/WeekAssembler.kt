@@ -82,15 +82,15 @@ object WeekAssembler {
         )
         week = repair(week, catalog, profile)
         week = capVolumeAgainstThreeDayBaseline(week, catalog, profile, blockIndex, weekInBlock, easierRepeat)
-        val report = ConstraintChecker.check(week)
+        val report = ConstraintChecker.check(week, catalog)
         if (!report.ok) {
             week = week.copy(messages = (week.messages + report.violations).distinct())
         }
         return DomainResult.Ok(week, week.messages)
     }
 
-    fun recheckAfterEdit(week: TrainingWeek): TrainingWeek {
-        val report = ConstraintChecker.check(week)
+    fun recheckAfterEdit(week: TrainingWeek, catalog: ExerciseCatalog? = null): TrainingWeek {
+        val report = ConstraintChecker.check(week, catalog)
         return week.copy(messages = (week.messages + report.violations).distinct())
     }
 
@@ -123,7 +123,7 @@ object WeekAssembler {
         val exercises = session.exercises.toMutableList()
         exercises[exerciseIndex] = planned
         updatedSessions[sessionIndex] = session.copy(exercises = exercises)
-        return DomainResult.Ok(recheckAfterEdit(week.copy(sessions = updatedSessions)))
+        return DomainResult.Ok(recheckAfterEdit(week.copy(sessions = updatedSessions), catalog))
     }
 
     fun removeSet(
@@ -131,6 +131,7 @@ object WeekAssembler {
         sessionIndex: Int,
         exerciseIndex: Int,
         setIndex: Int,
+        catalog: ExerciseCatalog? = null,
     ): DomainResult<TrainingWeek> {
         val session = week.sessions.getOrNull(sessionIndex) ?: return DomainResult.Err("День не найден.")
         val exercise = session.exercises.getOrNull(exerciseIndex) ?: return DomainResult.Err("Упражнение не найдено.")
@@ -140,15 +141,15 @@ object WeekAssembler {
         exercises[exerciseIndex] = exercise.copy(sets = sets)
         val sessions = week.sessions.toMutableList()
         sessions[sessionIndex] = session.copy(exercises = exercises)
-        return DomainResult.Ok(recheckAfterEdit(week.copy(sessions = sessions)))
+        return DomainResult.Ok(recheckAfterEdit(week.copy(sessions = sessions), catalog))
     }
 
-    fun shiftDay(week: TrainingWeek, sessionIndex: Int, newWeekday: Int): DomainResult<TrainingWeek> {
+    fun shiftDay(week: TrainingWeek, sessionIndex: Int, newWeekday: Int, catalog: ExerciseCatalog? = null): DomainResult<TrainingWeek> {
         if (newWeekday !in 0..6) return DomainResult.Err("День недели указан неверно.")
         val session = week.sessions.getOrNull(sessionIndex) ?: return DomainResult.Err("День не найден.")
         val sessions = week.sessions.toMutableList()
         sessions[sessionIndex] = session.copy(weekday = newWeekday)
-        return DomainResult.Ok(recheckAfterEdit(week.copy(sessions = sessions.sortedBy { it.weekday })))
+        return DomainResult.Ok(recheckAfterEdit(week.copy(sessions = sessions.sortedBy { it.weekday }), catalog))
     }
 
     private fun overlayPriorities(
@@ -178,10 +179,18 @@ object WeekAssembler {
                     }
             } ?: secondIndex
             if (sessions[safeSecondIndex].none { it.preferredExerciseId == exercise.id }) {
-                sessions[safeSecondIndex].add(
-                    0,
-                    SessionSlot(exercise.pattern, ExerciseRole.PRIORITY, exercise.id, secondPriorityExposure = true),
+                val secondSlot = SessionSlot(
+                    exercise.pattern,
+                    ExerciseRole.PRIORITY,
+                    exercise.id,
+                    secondPriorityExposure = true,
                 )
+                val samePattern = sessions[safeSecondIndex].indexOfFirst { it.pattern == exercise.pattern }
+                if (samePattern >= 0) {
+                    sessions[safeSecondIndex][samePattern] = secondSlot
+                } else {
+                    sessions[safeSecondIndex].add(0, secondSlot)
+                }
             }
             if (priorityIndex == 0 && exercise.pattern == MovementPattern.SQUAT) {
                 // keep squat priority on the earliest heavy lower day
@@ -322,6 +331,7 @@ object WeekAssembler {
             }
         }
         sessions = repairHeavySpacing(sessions)
+        sessions = repairCategoryLimits(sessions, catalog)
         sessions = sessions.map { session ->
             session.copy(
                 exercises = session.exercises.map { exercise ->
@@ -346,6 +356,43 @@ object WeekAssembler {
             )
         }
         return week.copy(sessions = sessions)
+    }
+
+    private fun repairCategoryLimits(
+        sessions: List<TrainingSession>,
+        catalog: ExerciseCatalog,
+    ): List<TrainingSession> {
+        val keptBySession = sessions.map { session ->
+            val kept = mutableListOf<PlannedExercise>()
+            val overflow = mutableListOf<PlannedExercise>()
+            session.exercises.forEach { planned ->
+                val trial = (kept + planned).mapNotNull { catalog.get(it.exerciseId) }
+                if (CategoryRules.checkSession(trial).isEmpty()) {
+                    kept += planned
+                } else {
+                    overflow += planned
+                }
+            }
+            kept to overflow
+        }
+        val placed = keptBySession.map { it.first.toMutableList() }
+        keptBySession.forEachIndexed { fromIndex, (_, overflow) ->
+            overflow.forEach { planned ->
+                val target = placed.indices.firstOrNull { index ->
+                    index != fromIndex &&
+                        placed[index].none { it.exerciseId == planned.exerciseId } &&
+                        CategoryRules.checkSession(
+                            (placed[index] + planned).mapNotNull { catalog.get(it.exerciseId) },
+                        ).isEmpty()
+                }
+                if (target != null) {
+                    placed[target] += planned
+                }
+            }
+        }
+        return sessions.mapIndexed { index, session ->
+            session.copy(exercises = placed[index])
+        }
     }
 
     private fun repairHeavySpacing(sessions: List<TrainingSession>): List<TrainingSession> {
