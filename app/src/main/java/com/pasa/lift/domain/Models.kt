@@ -194,6 +194,7 @@ data class AppSnapshot(
     val program: ProgramBlock?,
     val currentWeekIndex: Int = 0,
     val currentSessionIndex: Int = 0,
+    val easierNextWeek: Boolean = false,
 )
 
 sealed class DomainResult<out T> {

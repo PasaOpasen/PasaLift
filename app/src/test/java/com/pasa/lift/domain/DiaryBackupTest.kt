@@ -115,6 +115,22 @@ class DiaryBackupTest {
         assertEquals(1, restored.value.diary.workouts.size)
         assertEquals("нормально", restored.value.diary.workouts.first().note)
         assertEquals(engine.profile.priorityExerciseIds, restored.value.profile.priorityExerciseIds)
+        assertEquals(engine.program?.weeks?.first()?.sessions?.size, restored.value.program?.weeks?.first()?.sessions?.size)
+    }
+
+    @Test
+    fun backupKeepsManualWeekEdit() {
+        val engine = readyEngine()
+        val week = engine.currentWeek()!!
+        val session = week.sessions.first()
+        val exercise = session.exercises.first()
+        engine.removeSet(0, 0, exercise.sets.lastIndex)
+        val encoded = BackupCodec.encode(engine.snapshot())
+        val restored = BackupCodec.decode(encoded, engine.snapshot())
+        assertIs<DomainResult.Ok<AppSnapshot>>(restored)
+        val restoredSets = restored.value.program!!.weeks.first().sessions.first().exercises.first().sets.size
+        assertEquals(engine.currentWeek()!!.sessions.first().exercises.first().sets.size, restoredSets)
+        assertTrue(restoredSets < exercise.sets.size)
     }
 
     @Test

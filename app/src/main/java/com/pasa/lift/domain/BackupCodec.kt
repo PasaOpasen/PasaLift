@@ -1,11 +1,12 @@
 package com.pasa.lift.domain
 
 object BackupCodec {
-    private const val HEADER = "PASALIFT_BACKUP_V1"
+    private const val HEADER_V1 = "PASALIFT_BACKUP_V1"
+    private const val HEADER_V2 = "PASALIFT_BACKUP_V2"
 
     fun encode(snapshot: AppSnapshot): String {
         val lines = mutableListOf<String>()
-        lines += HEADER
+        lines += HEADER_V2
         lines += "days=${snapshot.profile.trainingDaysPerWeek}"
         lines += "body=${snapshot.profile.bodyWeightKg ?: ""}"
         lines += "equipment=${snapshot.profile.availableEquipment?.joinToString(",") { it.name } ?: ""}"
@@ -27,7 +28,7 @@ object BackupCodec {
             lines += listOf(
                 "custom",
                 exercise.id,
-                exercise.name.replace('|', '/'),
+                escape(exercise.name),
                 exercise.pattern.name,
                 exercise.equipment.joinToString(",") { it.name },
                 exercise.defaultMode.name,
@@ -36,7 +37,7 @@ object BackupCodec {
             ).joinToString("|")
         }
         snapshot.diary.workouts.forEach { workout ->
-            lines += "workout=${workout.id}|${workout.weekIndex}|${workout.sessionIndex}|${workout.completed}|${workout.extraWork}|${workout.note.orEmpty().replace('|', '/')}"
+            lines += "workout=${workout.id}|${workout.weekIndex}|${workout.sessionIndex}|${workout.completed}|${workout.extraWork}|${escape(workout.note.orEmpty())}"
             workout.exercises.forEach { logged ->
                 logged.sets.forEach { set ->
                     lines += listOf(
@@ -55,17 +56,54 @@ object BackupCodec {
             }
         }
         snapshot.program?.let { program ->
-            lines += "block=${program.blockIndex}"
-            lines += "weekIndex=${snapshot.currentWeekIndex}"
-            lines += "sessionIndex=${snapshot.currentSessionIndex}"
+            lines += "program=${program.blockIndex}"
+            program.weeks.forEach { week ->
+                lines += "week=${week.weekInBlock}|${week.calibrationOnly}"
+                week.messages.forEach { message ->
+                    lines += "weekmsg=${escape(message)}"
+                }
+                week.sessions.forEach { session ->
+                    lines += "session=${session.index}|${session.weekday}"
+                    session.exercises.forEach { exercise ->
+                        lines += listOf(
+                            "pex",
+                            exercise.exerciseId,
+                            escape(exercise.name),
+                            exercise.pattern.name,
+                            exercise.mode.name,
+                            exercise.role.name,
+                            exercise.rest.minSeconds,
+                            exercise.rest.maxSeconds,
+                            exercise.rest.prescribedSeconds,
+                            exercise.substitutedFromId.orEmpty(),
+                            escape(exercise.substitutedFromName.orEmpty()),
+                        ).joinToString("|")
+                        exercise.sets.forEach { set ->
+                            lines += listOf(
+                                "pset",
+                                set.kind.name,
+                                set.reps ?: "",
+                                set.repsMin ?: "",
+                                set.repsMax ?: "",
+                                set.targetRpe ?: "",
+                                set.weightKg ?: "",
+                                set.addedWeightKg ?: "",
+                                set.durationSeconds ?: "",
+                            ).joinToString("|")
+                        }
+                    }
+                }
+            }
         }
+        lines += "weekIndex=${snapshot.currentWeekIndex}"
+        lines += "sessionIndex=${snapshot.currentSessionIndex}"
+        lines += "easier=${snapshot.easierNextWeek}"
         return lines.joinToString("\n")
     }
 
     fun decode(text: String, current: AppSnapshot): DomainResult<AppSnapshot> {
         return try {
-            val parsed = parse(text)
-            DomainResult.Ok(parsed)
+            DomainResult.Ok(parse(text))
         } catch (error: Exception) {
             DomainResult.Err("Файл резервной копии сломан. Текущие данные не изменены.")
         }
@@ -80,7 +118,9 @@ object BackupCodec {
 
     private fun parse(text: String): AppSnapshot {
         val lines = text.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
-        require(lines.isNotEmpty() && lines.first() == HEADER)
+        require(lines.isNotEmpty())
+        val header = lines.first()
+        require(header == HEADER_V1 || header == HEADER_V2)
         val catalog = ExerciseCatalog()
         var days = 3
         var body: Double? = null
@@ -94,8 +134,34 @@ object BackupCodec {
         val workouts = mutableListOf<WorkoutLog>()
         val workoutExercises = mutableMapOf<String, MutableList<LoggedExercise>>()
         var blockIndex: Int? = null
+        var storedProgram = false
+        val weeks = mutableListOf<TrainingWeek>()
+        var currentWeek: WeekBuilder? = null
+        var currentSession: SessionBuilder? = null
+        var currentExercise: ExerciseBuilder? = null
         var weekIndex = 0
         var sessionIndex = 0
+        var easier = false
+
+        fun flushExercise() {
+            val exercise = currentExercise ?: return
+            currentSession?.exercises?.add(exercise.build())
+            currentExercise = null
+        }
+
+        fun flushSession() {
+            flushExercise()
+            val session = currentSession ?: return
+            currentWeek?.sessions?.add(session.build())
+            currentSession = null
+        }
+
+        fun flushWeek() {
+            flushSession()
+            val week = currentWeek ?: return
+            weeks += week.build()
+            currentWeek = null
+        }
 
         lines.drop(1).forEach { line ->
             when {
@@ -128,19 +194,24 @@ object BackupCodec {
                     substitutions += ManualSubstitution(parts[0], parts[1])
                 }
                 line.startsWith("custom|") -> {
-                    val parts = line.split("|")
-                    val added = catalog.addCustom(
-                        name = parts[2],
-                        pattern = MovementPattern.valueOf(parts[3]),
-                        equipment = parts[4].split(",").filter { it.isNotBlank() }.map { Equipment.valueOf(it) }.toSet(),
-                        defaultMode = TrainingMode.valueOf(parts[5]),
-                        fatigueCost = FatigueCost.valueOf(parts[6]),
-                        accounting = WeightAccounting.valueOf(parts[7]),
+                    val parts = splitFields(line)
+                    val restored = catalog.putRestoredCustom(
+                        Exercise(
+                            id = parts[1],
+                            name = unescape(parts[2]),
+                            pattern = MovementPattern.valueOf(parts[3]),
+                            equipment = parts[4].split(",").filter { it.isNotBlank() }.map { Equipment.valueOf(it) }.toSet(),
+                            defaultMode = TrainingMode.valueOf(parts[5]),
+                            currentMode = TrainingMode.valueOf(parts[5]),
+                            fatigueCost = FatigueCost.valueOf(parts[6]),
+                            accounting = WeightAccounting.valueOf(parts[7]),
+                            mandatory = false,
+                        ),
                     )
-                    require(added is DomainResult.Ok)
+                    require(restored is DomainResult.Ok)
                 }
                 line.startsWith("workout=") -> {
-                    val parts = line.removePrefix("workout=").split("|")
+                    val parts = splitFields(line.removePrefix("workout="))
                     workouts += WorkoutLog(
                         id = parts[0],
                         weekIndex = parts[1].toInt(),
@@ -148,12 +219,12 @@ object BackupCodec {
                         completed = parts[3].toBoolean(),
                         extraWork = parts[4].toBoolean(),
                         exercises = emptyList(),
-                        note = parts.getOrNull(5)?.ifBlank { null },
+                        note = unescape(parts.getOrNull(5).orEmpty()).ifBlank { null },
                     )
                     workoutExercises[parts[0]] = mutableListOf()
                 }
                 line.startsWith("set|") -> {
-                    val parts = line.split("|")
+                    val parts = splitFields(line)
                     val workoutId = parts[1]
                     val exerciseId = parts[2]
                     val set = LoggedSet(
@@ -175,11 +246,63 @@ object BackupCodec {
                     }
                 }
                 line.startsWith("block=") -> blockIndex = line.removePrefix("block=").toInt()
+                line.startsWith("program=") -> {
+                    storedProgram = true
+                    blockIndex = line.removePrefix("program=").toInt()
+                }
+                line.startsWith("week=") -> {
+                    flushWeek()
+                    val parts = splitFields(line.removePrefix("week="))
+                    currentWeek = WeekBuilder(
+                        blockIndex = blockIndex ?: 1,
+                        weekInBlock = parts[0].toInt(),
+                        calibrationOnly = parts[1].toBoolean(),
+                    )
+                }
+                line.startsWith("weekmsg=") -> {
+                    currentWeek?.messages?.add(unescape(line.removePrefix("weekmsg=")))
+                }
+                line.startsWith("session=") -> {
+                    flushSession()
+                    val parts = splitFields(line.removePrefix("session="))
+                    currentSession = SessionBuilder(parts[0].toInt(), parts[1].toInt())
+                }
+                line.startsWith("pex|") -> {
+                    flushExercise()
+                    val parts = splitFields(line)
+                    currentExercise = ExerciseBuilder(
+                        exerciseId = parts[1],
+                        name = unescape(parts[2]),
+                        pattern = MovementPattern.valueOf(parts[3]),
+                        mode = TrainingMode.valueOf(parts[4]),
+                        role = ExerciseRole.valueOf(parts[5]),
+                        rest = RestPrescription(parts[6].toInt(), parts[7].toInt(), parts[8].toInt()),
+                        substitutedFromId = parts.getOrNull(9)?.ifBlank { null },
+                        substitutedFromName = unescape(parts.getOrNull(10).orEmpty()).ifBlank { null },
+                    )
+                }
+                line.startsWith("pset|") -> {
+                    val parts = splitFields(line)
+                    currentExercise?.sets?.add(
+                        PlannedSet(
+                            kind = SetKind.valueOf(parts[1]),
+                            reps = parts[2].ifBlank { null }?.toInt(),
+                            repsMin = parts[3].ifBlank { null }?.toInt(),
+                            repsMax = parts[4].ifBlank { null }?.toInt(),
+                            targetRpe = parts[5].ifBlank { null }?.toDouble(),
+                            weightKg = parts[6].ifBlank { null }?.toDouble(),
+                            addedWeightKg = parts[7].ifBlank { null }?.toDouble(),
+                            durationSeconds = parts[8].ifBlank { null }?.toInt(),
+                        ),
+                    )
+                }
                 line.startsWith("weekIndex=") -> weekIndex = line.removePrefix("weekIndex=").toInt()
                 line.startsWith("sessionIndex=") -> sessionIndex = line.removePrefix("sessionIndex=").toInt()
+                line.startsWith("easier=") -> easier = line.removePrefix("easier=").toBoolean()
                 else -> error("unknown line")
             }
         }
+        flushWeek()
         require(days in 2..6)
         val profile = UserProfile(
             trainingDaysPerWeek = days,
@@ -197,11 +320,13 @@ object BackupCodec {
                 workout.copy(exercises = workoutExercises[workout.id].orEmpty())
             },
         )
-        val program = blockIndex?.let { index ->
-            when (val assembled = WeekAssembler.assembleBlock(catalog, profile, index)) {
+        val program = when {
+            storedProgram && weeks.isNotEmpty() -> ProgramBlock(blockIndex ?: 1, weeks)
+            blockIndex != null -> when (val assembled = WeekAssembler.assembleBlock(catalog, profile, blockIndex ?: 1)) {
                 is DomainResult.Ok -> assembled.value
                 is DomainResult.Err -> null
             }
+            else -> null
         }
         return AppSnapshot(
             catalog = catalog.all(),
@@ -210,6 +335,90 @@ object BackupCodec {
             program = program,
             currentWeekIndex = weekIndex,
             currentSessionIndex = sessionIndex,
+            easierNextWeek = easier,
+        )
+    }
+
+    private fun splitFields(line: String): List<String> {
+        val parts = mutableListOf<String>()
+        val current = StringBuilder()
+        var escaped = false
+        line.forEach { char ->
+            when {
+                escaped -> {
+                    current.append('\\')
+                    current.append(char)
+                    escaped = false
+                }
+                char == '\\' -> escaped = true
+                char == '|' -> {
+                    parts += current.toString()
+                    current.clear()
+                }
+                else -> current.append(char)
+            }
+        }
+        parts += current.toString()
+        return parts
+    }
+
+    private fun escape(value: String): String = value.replace("\\", "\\\\").replace("|", "\\|")
+
+    private fun unescape(value: String): String {
+        val out = StringBuilder()
+        var escaped = false
+        value.forEach { char ->
+            if (escaped) {
+                out.append(char)
+                escaped = false
+            } else if (char == '\\') {
+                escaped = true
+            } else {
+                out.append(char)
+            }
+        }
+        return out.toString()
+    }
+
+    private class WeekBuilder(
+        val blockIndex: Int,
+        val weekInBlock: Int,
+        val calibrationOnly: Boolean,
+        val sessions: MutableList<TrainingSession> = mutableListOf(),
+        val messages: MutableList<String> = mutableListOf(),
+    ) {
+        fun build() = TrainingWeek(blockIndex, weekInBlock, sessions.toList(), messages.toList(), calibrationOnly)
+    }
+
+    private class SessionBuilder(
+        val index: Int,
+        val weekday: Int,
+        val exercises: MutableList<PlannedExercise> = mutableListOf(),
+    ) {
+        fun build() = TrainingSession(index, weekday, exercises.toList())
+    }
+
+    private class ExerciseBuilder(
+        val exerciseId: String,
+        val name: String,
+        val pattern: MovementPattern,
+        val mode: TrainingMode,
+        val role: ExerciseRole,
+        val rest: RestPrescription,
+        val substitutedFromId: String?,
+        val substitutedFromName: String?,
+        val sets: MutableList<PlannedSet> = mutableListOf(),
+    ) {
+        fun build() = PlannedExercise(
+            exerciseId = exerciseId,
+            name = name,
+            pattern = pattern,
+            mode = mode,
+            role = role,
+            rest = rest,
+            sets = sets.toList(),
+            substitutedFromId = substitutedFromId,
+            substitutedFromName = substitutedFromName,
         )
     }
 }

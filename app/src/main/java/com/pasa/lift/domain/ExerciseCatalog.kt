@@ -85,6 +85,22 @@ class ExerciseCatalog(
         return DomainResult.Ok(Unit)
     }
 
+    fun putRestoredCustom(exercise: Exercise): DomainResult<Exercise> {
+        if (exercise.mandatory) {
+            return DomainResult.Err("Обязательное упражнение нельзя восстановить как пользовательское.")
+        }
+        val trimmed = exercise.name.trim()
+        if (trimmed.isEmpty()) {
+            return DomainResult.Err("Пустое имя упражнения не сохраняется.")
+        }
+        if (exercises.values.any { it.id != exercise.id && it.name.equals(trimmed, ignoreCase = true) }) {
+            return DomainResult.Err("Упражнение с таким именем уже есть.")
+        }
+        val restored = exercise.copy(name = trimmed, mandatory = false)
+        exercises[restored.id] = restored
+        return DomainResult.Ok(restored)
+    }
+
     fun replaceAll(items: List<Exercise>) {
         exercises.clear()
         items.forEach { exercises[it.id] = it }
