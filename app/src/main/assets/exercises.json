@@ -54,7 +54,8 @@
       "accounting": "EXTERNAL",
       "mandatory": true,
       "categories": [
-        { "category": "POSTERIOR", "influence": "MEDIUM" }
+        { "category": "POSTERIOR", "influence": "MEDIUM" },
+        { "category": "PULL", "influence": "LOW" }
       ]
     },
     {
@@ -68,7 +69,8 @@
       "mandatory": true,
       "categories": [
         { "category": "POSTERIOR", "influence": "HIGH" },
-        { "category": "SQUAT", "influence": "LOW" }
+        { "category": "SQUAT", "influence": "MEDIUM" },
+        { "category": "PULL", "influence": "LOW" }
       ]
     },
     {
@@ -94,7 +96,8 @@
       "accounting": "EXTERNAL",
       "mandatory": true,
       "categories": [
-        { "category": "SQUAT", "influence": "HIGH" }
+        { "category": "SQUAT", "influence": "HIGH" },
+        { "category": "POSTERIOR", "influence": "LOW" }
       ]
     },
     {
@@ -103,7 +106,7 @@
       "pattern": "SQUAT",
       "equipment": ["BARBELL"],
       "defaultMode": "VARIATION",
-      "fatigueCost": "MEDIUM",
+      "fatigueCost": "HIGH",
       "accounting": "EXTERNAL",
       "mandatory": true,
       "categories": [
@@ -116,12 +119,12 @@
       "pattern": "SQUAT",
       "equipment": ["BARBELL"],
       "defaultMode": "VARIATION",
-      "fatigueCost": "MEDIUM",
+      "fatigueCost": "HIGH",
       "accounting": "EXTERNAL",
       "mandatory": true,
       "categories": [
         { "category": "SQUAT", "influence": "MEDIUM" },
-        { "category": "POSTERIOR", "influence": "LOW" }
+        { "category": "POSTERIOR", "influence": "HIGH" }
       ]
     },
     {
@@ -130,11 +133,11 @@
       "pattern": "SQUAT",
       "equipment": ["HACK_MACHINE"],
       "defaultMode": "VOLUME",
-      "fatigueCost": "LOW",
+      "fatigueCost": "MEDIUM",
       "accounting": "EXTERNAL",
       "mandatory": true,
       "categories": [
-        { "category": "SQUAT", "influence": "MEDIUM" }
+        { "category": "SQUAT", "influence": "HIGH" }
       ]
     },
     {
@@ -182,11 +185,11 @@
       "pattern": "VERTICAL_PULL",
       "equipment": ["LAT_PULLDOWN"],
       "defaultMode": "VOLUME",
-      "fatigueCost": "LOW",
+      "fatigueCost": "MEDIUM",
       "accounting": "EXTERNAL",
       "mandatory": true,
       "categories": [
-        { "category": "PULL", "influence": "LOW" }
+        { "category": "PULL", "influence": "HIGH" }
       ]
     },
     {
@@ -199,7 +202,8 @@
       "accounting": "EXTERNAL",
       "mandatory": true,
       "categories": [
-        { "category": "PULL", "influence": "HIGH" }
+        { "category": "PULL", "influence": "HIGH" },
+        { "category": "POSTERIOR", "influence": "MEDIUM" }
       ]
     },
     {
@@ -208,7 +212,7 @@
       "pattern": "PRESS",
       "equipment": ["BARBELL"],
       "defaultMode": "STRENGTH",
-      "fatigueCost": "MEDIUM",
+      "fatigueCost": "HIGH",
       "accounting": "EXTERNAL",
       "mandatory": true,
       "categories": [
@@ -220,12 +224,12 @@
       "name": "жим лёжа с паузой",
       "pattern": "PRESS",
       "equipment": ["BARBELL"],
-      "defaultMode": "VARIATION",
-      "fatigueCost": "MEDIUM",
+      "defaultMode": "STRENGTH",
+      "fatigueCost": "HIGH",
       "accounting": "EXTERNAL",
       "mandatory": true,
       "categories": [
-        { "category": "PRESS", "influence": "MEDIUM" }
+        { "category": "PRESS", "influence": "HIGH" }
       ]
     },
     {
@@ -234,7 +238,7 @@
       "pattern": "PRESS",
       "equipment": ["DIP_BARS"],
       "defaultMode": "STRENGTH",
-      "fatigueCost": "MEDIUM",
+      "fatigueCost": "HIGH",
       "accounting": "BODYWEIGHT_PLUS_LOAD",
       "mandatory": true,
       "categories": [
@@ -247,11 +251,11 @@
       "pattern": "SQUAT",
       "equipment": ["LEG_PRESS"],
       "defaultMode": "VOLUME",
-      "fatigueCost": "LOW",
+      "fatigueCost": "MEDIUM",
       "accounting": "EXTERNAL",
       "mandatory": true,
       "categories": [
-        { "category": "SQUAT", "influence": "LOW" }
+        { "category": "SQUAT", "influence": "MEDIUM" }
       ]
     }
   ]
