@@ -8,6 +8,22 @@ import kotlin.test.assertTrue
 
 class RpeAndPredictedMaxTest {
     @Test
+    fun weightPickerRunsFromTenToTwoHundredTwenty() {
+        val program = WeightMath.pickerChoices()
+        assertEquals(10.0, program.first())
+        assertEquals(220.0, program.last())
+        assertTrue(program.zipWithNext().all { (left, right) -> kotlin.math.abs((right - left) - 2.5) < 1e-6 })
+        val added = WeightMath.pickerChoices(allowZero = true)
+        assertEquals(0.0, added.first())
+        assertEquals(2.5, added[1])
+        assertEquals(220.0, added.last())
+        val calibration = WeightMath.pickerChoices(step = WeightMath.CALIBRATION_STEP_KG)
+        assertEquals(10.0, calibration.first())
+        assertEquals(220.0, calibration.last())
+        assertTrue(calibration.zipWithNext().all { (left, right) -> kotlin.math.abs((right - left) - 1.25) < 1e-6 })
+    }
+
+    @Test
     fun correctedCellIsUsed() {
         assertEquals(0.83, RpeTable.fraction(5, 8.5))
         assertEquals(0.81, RpeTable.fraction(5, 8.0))

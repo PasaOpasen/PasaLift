@@ -16,7 +16,7 @@ class DiaryBackupTest {
                 estimates = estimates,
             ),
         )
-        engine.generateProgram()
+        engine.generateProgram("Основная")
         return engine
     }
 
@@ -116,6 +116,19 @@ class DiaryBackupTest {
         assertEquals("нормально", restored.value.diary.workouts.first().note)
         assertEquals(engine.profile.priorityExerciseIds, restored.value.profile.priorityExerciseIds)
         assertEquals(engine.program?.weeks?.first()?.sessions?.size, restored.value.program?.weeks?.first()?.sessions?.size)
+        assertEquals("Основная", restored.value.activeProgram?.name)
+    }
+
+    @Test
+    fun backupKeepsSeveralNamedPrograms() {
+        val engine = readyEngine()
+        engine.generateProgram("Вторая")
+        val encoded = BackupCodec.encode(engine.snapshot())
+        val restored = BackupCodec.decode(encoded, engine.snapshot())
+        assertIs<DomainResult.Ok<AppSnapshot>>(restored)
+        assertEquals(2, restored.value.programs.size)
+        assertEquals(setOf("Основная", "Вторая"), restored.value.programs.map { it.name }.toSet())
+        assertEquals("Вторая", restored.value.activeProgram?.name)
     }
 
     @Test

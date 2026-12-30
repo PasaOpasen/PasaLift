@@ -2,8 +2,6 @@ package com.pasa.lift.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -12,7 +10,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
@@ -30,7 +27,6 @@ import androidx.compose.ui.unit.dp
 import com.pasa.lift.domain.CategoryLoad
 import com.pasa.lift.domain.CategoryRules
 import com.pasa.lift.domain.Exercise
-import com.pasa.lift.domain.ExerciseCategory
 import com.pasa.lift.domain.InfluenceLevel
 import com.pasa.lift.domain.LiftEstimate
 import com.pasa.lift.domain.MovementPattern
@@ -41,11 +37,10 @@ import com.pasa.lift.domain.WeightMath
 
 private data class RecordDraft(
     val weight: String = "",
-    val reps: String = "",
+    val reps: Int? = null,
     val rpe: Double = RpeScale.DEFAULT,
 )
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun CatalogScreen(viewModel: PasaLiftViewModel, modifier: Modifier = Modifier) {
     val state = viewModel.state
@@ -56,17 +51,16 @@ fun CatalogScreen(viewModel: PasaLiftViewModel, modifier: Modifier = Modifier) {
     var renameValue by remember { mutableStateOf("") }
     var deleteTarget by remember { mutableStateOf<Exercise?>(null) }
     val drafts = remember { mutableStateMapOf<String, RecordDraft>() }
+    val expanded = remember { mutableStateMapOf<String, Boolean>() }
 
     Column(
         modifier = modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Text("Каталог", style = MaterialTheme.typography.headlineSmall)
-        Text("Рядом с упражнением видны группы, влияние и личный рекорд.")
-        Text("Обязательное упражнение можно выключить. Удалить его нельзя.")
         CategoryRules.displayOrder.forEach { category ->
             val group = state.exercises.filter { exercise ->
                 exercise.categories.any { it.category == category } ||
@@ -78,13 +72,15 @@ fun CatalogScreen(viewModel: PasaLiftViewModel, modifier: Modifier = Modifier) {
                 val estimate = state.snapshot.profile.estimates[exercise.id]
                 val draft = drafts[exercise.id] ?: RecordDraft(
                     weight = estimate?.recordWeightKg?.let(Labels::formatKg).orEmpty(),
-                    reps = estimate?.recordReps?.toString().orEmpty(),
+                    reps = estimate?.recordReps,
                     rpe = estimate?.recordRpe ?: RpeScale.DEFAULT,
                 )
                 CatalogExercise(
                     exercise = exercise,
                     estimate = estimate,
                     draft = draft,
+                    expanded = expanded[exercise.id] == true,
+                    onToggle = { expanded[exercise.id] = expanded[exercise.id] != true },
                     onDisabled = { disabled -> viewModel.setDisabled(exercise.id, disabled) },
                     onMode = { mode -> viewModel.changeMode(exercise.id, mode) },
                     onRename = {
@@ -94,7 +90,12 @@ fun CatalogScreen(viewModel: PasaLiftViewModel, modifier: Modifier = Modifier) {
                     onDelete = { deleteTarget = exercise },
                     onDraft = { next ->
                         drafts[exercise.id] = next
-                        viewModel.updatePersonalRecord(exercise.id, next.weight, next.reps, next.rpe)
+                        viewModel.updatePersonalRecord(
+                            exercise.id,
+                            next.weight,
+                            next.reps?.toString().orEmpty(),
+                            next.rpe,
+                        )
                     },
                     onCategories = { categories -> viewModel.updateCustomCategories(exercise.id, categories) },
                 )
@@ -106,29 +107,30 @@ fun CatalogScreen(viewModel: PasaLiftViewModel, modifier: Modifier = Modifier) {
             onValueChange = { newName = it },
             label = { Text("Имя") },
             modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
         )
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        ScrollRow {
             MovementPattern.entries.forEach { pattern ->
-                FilterChip(
+                ScrollChip(
                     selected = newPattern == pattern,
                     onClick = { newPattern = pattern },
-                    label = { Text(Labels.pattern(pattern)) },
+                    label = Labels.pattern(pattern),
                 )
             }
         }
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        ScrollRow {
             TrainingMode.entries.filter { newPattern != MovementPattern.CORE || it != TrainingMode.STRENGTH }.forEach { mode ->
-                FilterChip(
+                ScrollChip(
                     selected = newMode == mode,
                     onClick = { newMode = mode },
-                    label = { Text(Labels.mode(mode)) },
+                    label = Labels.mode(mode),
                 )
             }
         }
         Button(onClick = {
             viewModel.addCustom(newName, newPattern, newMode)
             newName = ""
-        }) { Text("Добавить") }
+        }) { Text("Добавить", maxLines = 1, softWrap = false) }
     }
 
     renameTarget?.let { exercise ->
@@ -163,12 +165,13 @@ fun CatalogScreen(viewModel: PasaLiftViewModel, modifier: Modifier = Modifier) {
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CatalogExercise(
     exercise: Exercise,
     estimate: LiftEstimate?,
     draft: RecordDraft,
+    expanded: Boolean,
+    onToggle: () -> Unit,
     onDisabled: (Boolean) -> Unit,
     onMode: (TrainingMode) -> Unit,
     onRename: () -> Unit,
@@ -177,86 +180,90 @@ private fun CatalogExercise(
     onCategories: (List<CategoryLoad>) -> Unit,
 ) {
     val liveMax = liveEstimate(draft)
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(exercise.name, style = MaterialTheme.typography.titleMedium)
-                Text(CategoryRules.describe(exercise))
-                Text("${Labels.pattern(exercise.pattern)} · ${Labels.mode(exercise.currentMode)} · ${Labels.fatigue(exercise.fatigueCost)}")
+    val recordText = recordSummary(draft, estimate)
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
+        ScrollRow {
+            TextButton(onClick = onToggle) {
+                Text(if (expanded) "Свернуть" else "Открыть", maxLines = 1, softWrap = false)
             }
+            OneLineText(exercise.name, style = MaterialTheme.typography.titleMedium)
+        }
+        OneLineText(CategoryRules.describe(exercise), style = MaterialTheme.typography.bodySmall)
+        if (recordText != null) {
+            OneLineText(recordText, style = MaterialTheme.typography.bodySmall)
+        }
+        if (!expanded) return
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+            OneLineText(if (exercise.disabled) "выключено" else "включено", modifier = Modifier.weight(1f))
             Switch(
                 checked = !exercise.disabled,
                 onCheckedChange = { enabled -> onDisabled(!enabled) },
             )
         }
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        ScrollRow {
             TrainingMode.entries.filter { mode ->
                 exercise.pattern != MovementPattern.CORE || mode != TrainingMode.STRENGTH
             }.forEach { mode ->
-                FilterChip(
+                ScrollChip(
                     selected = exercise.currentMode == mode,
                     onClick = { onMode(mode) },
-                    label = { Text(Labels.mode(mode)) },
+                    label = Labels.mode(mode),
                 )
             }
         }
-        Text("Личный рекорд")
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-            OutlinedTextField(
+        ScrollRow {
+            WeightPickerButton(
                 value = draft.weight,
-                onValueChange = { onDraft(draft.copy(weight = it)) },
-                label = { Text("Вес, кг") },
-                modifier = Modifier.weight(1f),
-                singleLine = true,
-            )
-            OutlinedTextField(
-                value = draft.reps,
-                onValueChange = { onDraft(draft.copy(reps = it.filter { char -> char.isDigit() })) },
-                label = { Text("Повторы") },
-                modifier = Modifier.weight(1f),
-                singleLine = true,
-            )
+                stepKg = WeightMath.CALIBRATION_STEP_KG,
+                allowZero = exercise.accounting == com.pasa.lift.domain.WeightAccounting.BODYWEIGHT_PLUS_LOAD,
+            ) { onDraft(draft.copy(weight = it)) }
+            RepsPickerButton(draft.reps) { onDraft(draft.copy(reps = it)) }
+            RpePickerButton(draft.rpe) { value -> onDraft(draft.copy(rpe = value ?: RpeScale.DEFAULT)) }
         }
-        Text("RPE")
-        RpePicker(selected = draft.rpe, onSelect = { value -> onDraft(draft.copy(rpe = value ?: RpeScale.DEFAULT)) })
         val shownMax = liveMax ?: estimate?.predictedMaxKg
         if (shownMax != null) {
-            Text("Оценочный максимум: ${Labels.formatKg(shownMax)} кг")
+            OneLineText("Максимум: ${Labels.formatKg(shownMax)} кг")
         }
         if (!exercise.mandatory) {
-            Text("Группы своего упражнения")
             CategoryRules.displayOrder.forEach { category ->
                 val current = exercise.categories.firstOrNull { it.category == category }
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    FilterChip(
+                ScrollRow {
+                    ScrollChip(
                         selected = current == null,
                         onClick = { onCategories(exercise.categories.filterNot { it.category == category }) },
-                        label = { Text("${Labels.category(category)}: нет") },
+                        label = "${Labels.category(category)}: нет",
                     )
                     InfluenceLevel.entries.forEach { influence ->
-                        FilterChip(
+                        ScrollChip(
                             selected = current?.influence == influence,
                             onClick = {
                                 val next = exercise.categories.filterNot { it.category == category } +
                                     CategoryLoad(category, influence)
                                 onCategories(next)
                             },
-                            label = { Text("${Labels.category(category)}: ${Labels.influence(influence)}") },
+                            label = "${Labels.category(category)}: ${Labels.influence(influence)}",
                         )
                     }
                 }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton(onClick = onRename) { Text("Переименовать") }
-                TextButton(onClick = onDelete) { Text("Удалить") }
+            ScrollRow {
+                TextButton(onClick = onRename) { Text("Переименовать", maxLines = 1, softWrap = false) }
+                TextButton(onClick = onDelete) { Text("Удалить", maxLines = 1, softWrap = false) }
             }
         }
     }
 }
 
+private fun recordSummary(draft: RecordDraft, estimate: LiftEstimate?): String? {
+    val weight = draft.weight.ifBlank { estimate?.recordWeightKg?.let(Labels::formatKg).orEmpty() }
+    val reps = draft.reps ?: estimate?.recordReps
+    if (weight.isBlank() || reps == null) return null
+    return "Рекорд: $weight кг × $reps · RPE ${Labels.formatRpe(draft.rpe)}"
+}
+
 private fun liveEstimate(draft: RecordDraft): Double? {
     val weight = draft.weight.replace(',', '.').toDoubleOrNull() ?: return null
-    val reps = draft.reps.toIntOrNull() ?: return null
+    val reps = draft.reps ?: return null
     val rounded = WeightMath.roundDown(weight)
     return PredictedDailyMax.estimate(rounded, reps, draft.rpe)
 }

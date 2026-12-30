@@ -181,6 +181,7 @@ data class WorkoutLog(
     val exercises: List<LoggedExercise>,
     val note: String? = null,
     val extraWork: Boolean = false,
+    val programId: String? = null,
 )
 
 data class LiftEstimate(
@@ -215,15 +216,63 @@ data class Diary(
     val workouts: List<WorkoutLog> = emptyList(),
 )
 
-data class AppSnapshot(
-    val catalog: List<Exercise>,
-    val profile: UserProfile,
-    val diary: Diary,
-    val program: ProgramBlock?,
+data class TrainingProgram(
+    val id: String,
+    val name: String,
+    val block: ProgramBlock,
     val currentWeekIndex: Int = 0,
     val currentSessionIndex: Int = 0,
     val easierNextWeek: Boolean = false,
 )
+
+data class WorkoutDraft(
+    val programId: String,
+    val weekIndex: Int,
+    val sessionIndex: Int,
+    val note: String = "",
+    val extraName: String = "",
+    val extraSets: List<LoggedSet> = emptyList(),
+    val exercises: List<LoggedExercise> = emptyList(),
+)
+
+data class AppSnapshot(
+    val catalog: List<Exercise>,
+    val profile: UserProfile,
+    val diary: Diary,
+    val programs: List<TrainingProgram> = emptyList(),
+    val activeProgramId: String? = null,
+    val workoutDrafts: List<WorkoutDraft> = emptyList(),
+) {
+    val activeProgram: TrainingProgram?
+        get() = programs.firstOrNull { it.id == activeProgramId } ?: programs.firstOrNull()
+
+    val program: ProgramBlock?
+        get() = activeProgram?.block
+
+    val currentWeekIndex: Int
+        get() = activeProgram?.currentWeekIndex ?: 0
+
+    val currentSessionIndex: Int
+        get() = activeProgram?.currentSessionIndex ?: 0
+
+    val easierNextWeek: Boolean
+        get() = activeProgram?.easierNextWeek ?: false
+}
+
+object ProgramNames {
+    fun normalize(name: String): String = name.trim()
+
+    fun validate(name: String, existing: List<TrainingProgram>, ignoreId: String? = null): DomainResult<String> {
+        val trimmed = normalize(name)
+        if (trimmed.isEmpty()) {
+            return DomainResult.Err("Пустое имя программы не сохраняется.")
+        }
+        if (existing.any { it.id != ignoreId && it.name.equals(trimmed, ignoreCase = true) }) {
+            return DomainResult.Err("Программа с таким именем уже есть.")
+        }
+        return DomainResult.Ok(trimmed)
+    }
+}
 
 sealed class DomainResult<out T> {
     data class Ok<T>(val value: T, val messages: List<String> = emptyList()) : DomainResult<T>()
@@ -260,6 +309,32 @@ object WeightMath {
     }
 
     fun isOnProgramStep(kg: Double): Boolean = isOnStep(kg, PROGRAM_STEP_KG)
+
+    const val PICKER_MIN_KG = 10.0
+    const val PICKER_MAX_KG = 220.0
+
+    fun pickerChoices(
+        step: Double = PROGRAM_STEP_KG,
+        allowZero: Boolean = false,
+        currentKg: Double? = null,
+    ): List<Double> {
+        val values = mutableListOf<Double>()
+        var weight = if (allowZero) 0.0 else PICKER_MIN_KG
+        while (weight <= PICKER_MAX_KG + 1e-9) {
+            values += weight
+            weight += step
+        }
+        if (currentKg != null && currentKg >= 0.0 && values.none { kotlin.math.abs(it - currentKg) < 1e-6 }) {
+            values += currentKg
+            values.sort()
+        }
+        return values
+    }
+
+    fun nearestPickerValue(kg: Double, choices: List<Double>): Double {
+        if (choices.isEmpty()) return kg
+        return choices.minBy { kotlin.math.abs(it - kg) }
+    }
 }
 
 data class RpeChoice(

@@ -13,6 +13,11 @@ object PredictedDailyMax {
         return estimate(roundedWeight, reps, rpe)
     }
 
+    fun repsForWeight(predictedMaxKg: Double, weightKg: Double, targetRpe: Double): Int? {
+        if (predictedMaxKg <= 0.0 || weightKg <= 0.0) return null
+        return RpeTable.nearestReps(targetRpe, weightKg / predictedMaxKg)
+    }
+
     fun workingWeightKg(predictedMaxKg: Double, reps: Int, targetRpe: Double): Double? {
         if (!RpeTable.usableForWorkingWeight(reps, targetRpe)) return null
         val fraction = RpeTable.fraction(reps, targetRpe) ?: return null

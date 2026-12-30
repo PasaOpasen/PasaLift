@@ -27,6 +27,21 @@ object RpeTable {
         return reps in 1..10 && rpe >= 6.0 && fraction(reps, rpe) != null
     }
 
+    fun nearestReps(targetRpe: Double, actualFraction: Double): Int? {
+        if (actualFraction <= 0.0) return null
+        var bestReps: Int? = null
+        var bestDelta = Double.MAX_VALUE
+        for (reps in 1..10) {
+            val table = fraction(reps, targetRpe) ?: continue
+            val delta = kotlin.math.abs(table - actualFraction)
+            if (delta < bestDelta) {
+                bestDelta = delta
+                bestReps = reps
+            }
+        }
+        return bestReps
+    }
+
     fun nearestRpe(reps: Int, actualFraction: Double): Double? {
         if (reps !in 1..10) return null
         var bestRpe = rpeRows.first()

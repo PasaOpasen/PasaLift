@@ -4,10 +4,12 @@ object BackupCodec {
     private const val HEADER_V1 = "PASALIFT_BACKUP_V1"
     private const val HEADER_V2 = "PASALIFT_BACKUP_V2"
     private const val HEADER_V3 = "PASALIFT_BACKUP_V3"
+    private const val HEADER_V4 = "PASALIFT_BACKUP_V4"
+    private const val HEADER_V5 = "PASALIFT_BACKUP_V5"
 
     fun encode(snapshot: AppSnapshot): String {
         val lines = mutableListOf<String>()
-        lines += HEADER_V3
+        lines += HEADER_V5
         lines += "days=${snapshot.profile.trainingDaysPerWeek}"
         lines += "programWeeks=${snapshot.profile.programWeeks}"
         lines += "body=${snapshot.profile.bodyWeightKg ?: ""}"
@@ -41,7 +43,7 @@ object BackupCodec {
             ).joinToString("|")
         }
         snapshot.diary.workouts.forEach { workout ->
-            lines += "workout=${workout.id}|${workout.weekIndex}|${workout.sessionIndex}|${workout.completed}|${workout.extraWork}|${escape(workout.note.orEmpty())}"
+            lines += "workout=${workout.id}|${workout.weekIndex}|${workout.sessionIndex}|${workout.completed}|${workout.extraWork}|${escape(workout.note.orEmpty())}|${workout.programId.orEmpty()}"
             workout.exercises.forEach { logged ->
                 logged.sets.forEach { set ->
                     lines += listOf(
@@ -60,8 +62,18 @@ object BackupCodec {
                 }
             }
         }
-        snapshot.program?.let { program ->
-            lines += "program=${program.blockIndex}|${program.weekCount}"
+        snapshot.programs.forEach { named ->
+            val program = named.block
+            lines += listOf(
+                "named",
+                named.id,
+                escape(named.name),
+                program.blockIndex,
+                program.weekCount,
+                named.currentWeekIndex,
+                named.currentSessionIndex,
+                named.easierNextWeek,
+            ).joinToString("|")
             program.weeks.forEach { week ->
                 lines += "week=${week.weekInBlock}|${week.calibrationOnly}|${week.weekNumber}"
                 week.messages.forEach { message ->
@@ -100,9 +112,25 @@ object BackupCodec {
                 }
             }
         }
-        lines += "weekIndex=${snapshot.currentWeekIndex}"
-        lines += "sessionIndex=${snapshot.currentSessionIndex}"
-        lines += "easier=${snapshot.easierNextWeek}"
+        snapshot.activeProgramId?.let { lines += "active=$it" }
+        snapshot.workoutDrafts.forEach { draft ->
+            lines += listOf(
+                "draft",
+                draft.programId,
+                draft.weekIndex,
+                draft.sessionIndex,
+                escape(draft.note),
+                escape(draft.extraName),
+            ).joinToString("|")
+            draft.exercises.forEach { logged ->
+                logged.sets.forEach { set ->
+                    lines += encodeDraftSet(draft.programId, logged.exerciseId, logged.planned, set)
+                }
+            }
+            draft.extraSets.forEach { set ->
+                lines += encodeDraftSet(draft.programId, "extra", false, set)
+            }
+        }
         return lines.joinToString("\n")
     }
 
@@ -125,7 +153,10 @@ object BackupCodec {
         val lines = text.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
         require(lines.isNotEmpty())
         val header = lines.first()
-        require(header == HEADER_V1 || header == HEADER_V2 || header == HEADER_V3)
+        require(
+            header == HEADER_V1 || header == HEADER_V2 || header == HEADER_V3 ||
+                header == HEADER_V4 || header == HEADER_V5,
+        )
         val catalog = ExerciseCatalog()
         var days = 3
         var programWeeks = ProgramRules.DEFAULT_WEEKS
@@ -143,12 +174,18 @@ object BackupCodec {
         var storedProgram = false
         var weekCount = ProgramRules.DEFAULT_WEEKS
         val weeks = mutableListOf<TrainingWeek>()
+        val namedPrograms = mutableListOf<TrainingProgram>()
+        var currentNamed: NamedBuilder? = null
         var currentWeek: WeekBuilder? = null
         var currentSession: SessionBuilder? = null
         var currentExercise: ExerciseBuilder? = null
         var weekIndex = 0
         var sessionIndex = 0
         var easier = false
+        var activeProgramId: String? = null
+        val drafts = mutableListOf<WorkoutDraft>()
+        val draftExercises = mutableMapOf<String, MutableList<LoggedExercise>>()
+        val draftExtra = mutableMapOf<String, MutableList<LoggedSet>>()
 
         fun flushExercise() {
             val exercise = currentExercise ?: return
@@ -167,7 +204,16 @@ object BackupCodec {
             flushSession()
             val week = currentWeek ?: return
             weeks += week.build()
+            currentNamed?.weeks?.add(week.build())
             currentWeek = null
+        }
+
+        fun flushNamed() {
+            flushWeek()
+            val named = currentNamed ?: return
+            namedPrograms += named.build()
+            currentNamed = null
+            weeks.clear()
         }
 
         lines.drop(1).forEach { line ->
@@ -252,6 +298,7 @@ object BackupCodec {
                         extraWork = parts[4].toBoolean(),
                         exercises = emptyList(),
                         note = unescape(parts.getOrNull(5).orEmpty()).ifBlank { null },
+                        programId = parts.getOrNull(6)?.ifBlank { null },
                     )
                     workoutExercises[parts[0]] = mutableListOf()
                 }
@@ -279,6 +326,22 @@ object BackupCodec {
                     }
                 }
                 line.startsWith("block=") -> blockIndex = line.removePrefix("block=").toInt()
+                line.startsWith("named|") -> {
+                    flushNamed()
+                    storedProgram = true
+                    val parts = splitFields(line)
+                    currentNamed = NamedBuilder(
+                        id = parts[1],
+                        name = unescape(parts[2]),
+                        blockIndex = parts[3].toInt(),
+                        weekCount = parts[4].toInt(),
+                        currentWeekIndex = parts.getOrNull(5)?.toInt() ?: 0,
+                        currentSessionIndex = parts.getOrNull(6)?.toInt() ?: 0,
+                        easierNextWeek = parts.getOrNull(7)?.toBoolean() ?: false,
+                    )
+                    blockIndex = currentNamed?.blockIndex
+                    weekCount = currentNamed?.weekCount ?: ProgramRules.DEFAULT_WEEKS
+                }
                 line.startsWith("program=") -> {
                     storedProgram = true
                     val parts = splitFields(line.removePrefix("program="))
@@ -335,9 +398,50 @@ object BackupCodec {
                 line.startsWith("weekIndex=") -> weekIndex = line.removePrefix("weekIndex=").toInt()
                 line.startsWith("sessionIndex=") -> sessionIndex = line.removePrefix("sessionIndex=").toInt()
                 line.startsWith("easier=") -> easier = line.removePrefix("easier=").toBoolean()
+                line.startsWith("active=") -> activeProgramId = line.removePrefix("active=").ifBlank { null }
+                line.startsWith("draft|") -> {
+                    val parts = splitFields(line)
+                    val programId = parts[1]
+                    drafts += WorkoutDraft(
+                        programId = programId,
+                        weekIndex = parts[2].toInt(),
+                        sessionIndex = parts[3].toInt(),
+                        note = unescape(parts.getOrNull(4).orEmpty()),
+                        extraName = unescape(parts.getOrNull(5).orEmpty()),
+                    )
+                    draftExercises[programId] = mutableListOf()
+                    draftExtra[programId] = mutableListOf()
+                }
+                line.startsWith("draftset|") -> {
+                    val parts = splitFields(line)
+                    val programId = parts[1]
+                    val exerciseId = parts[2]
+                    val planned = parts[3].toBoolean()
+                    val set = LoggedSet(
+                        kind = SetKind.valueOf(parts[4]),
+                        weightKg = parts[5].ifBlank { null }?.toDouble(),
+                        addedWeightKg = parts[6].ifBlank { null }?.toDouble(),
+                        reps = parts[7].ifBlank { null }?.toInt(),
+                        rpe = parts[8].ifBlank { null }?.toDouble(),
+                        completed = parts.getOrNull(9)?.ifBlank { null }?.toBoolean() ?: false,
+                    )
+                    if (exerciseId == "extra") {
+                        draftExtra.getOrPut(programId) { mutableListOf() } += set
+                    } else {
+                        val list = draftExercises.getOrPut(programId) { mutableListOf() }
+                        val existing = list.indexOfFirst { it.exerciseId == exerciseId }
+                        if (existing >= 0) {
+                            val current = list[existing]
+                            list[existing] = current.copy(sets = current.sets + set)
+                        } else {
+                            list += LoggedExercise(exerciseId, listOf(set), planned = planned)
+                        }
+                    }
+                }
                 else -> error("unknown line")
             }
         }
+        flushNamed()
         flushWeek()
         require(days in 2..6)
         val profile = UserProfile(
@@ -357,23 +461,61 @@ object BackupCodec {
                 workout.copy(exercises = workoutExercises[workout.id].orEmpty())
             },
         )
-        val program = when {
-            storedProgram && weeks.isNotEmpty() -> ProgramBlock(blockIndex ?: 1, weeks, weekCount.coerceAtLeast(weeks.size))
+        val programs = when {
+            namedPrograms.isNotEmpty() -> namedPrograms
+            storedProgram && weeks.isNotEmpty() -> listOf(
+                TrainingProgram(
+                    id = "legacy",
+                    name = "Программа",
+                    block = ProgramBlock(blockIndex ?: 1, weeks, weekCount.coerceAtLeast(weeks.size)),
+                    currentWeekIndex = weekIndex,
+                    currentSessionIndex = sessionIndex,
+                    easierNextWeek = easier,
+                ),
+            )
             blockIndex != null -> when (val assembled = WeekAssembler.assembleBlock(catalog, profile, blockIndex ?: 1)) {
-                is DomainResult.Ok -> assembled.value
-                is DomainResult.Err -> null
+                is DomainResult.Ok -> listOf(
+                    TrainingProgram(
+                        id = "legacy",
+                        name = "Программа",
+                        block = assembled.value,
+                        currentWeekIndex = weekIndex,
+                        currentSessionIndex = sessionIndex,
+                        easierNextWeek = easier,
+                    ),
+                )
+                is DomainResult.Err -> emptyList()
             }
-            else -> null
+            else -> emptyList()
         }
         return AppSnapshot(
             catalog = catalog.all(),
             profile = profile,
             diary = diary,
-            program = program,
-            currentWeekIndex = weekIndex,
-            currentSessionIndex = sessionIndex,
-            easierNextWeek = easier,
+            programs = programs,
+            activeProgramId = activeProgramId ?: programs.firstOrNull()?.id,
+            workoutDrafts = drafts.map { draft ->
+                draft.copy(
+                    exercises = draftExercises[draft.programId].orEmpty(),
+                    extraSets = draftExtra[draft.programId].orEmpty(),
+                )
+            }.filter { draft -> programs.any { it.id == draft.programId } },
         )
+    }
+
+    private fun encodeDraftSet(programId: String, exerciseId: String, planned: Boolean, set: LoggedSet): String {
+        return listOf(
+            "draftset",
+            programId,
+            exerciseId,
+            planned,
+            set.kind.name,
+            set.weightKg ?: "",
+            set.addedWeightKg ?: "",
+            set.reps ?: "",
+            set.rpe ?: "",
+            set.completed,
+        ).joinToString("|")
     }
 
     private fun encodeCategories(categories: List<CategoryLoad>): String {
@@ -432,6 +574,26 @@ object BackupCodec {
         return out.toString()
     }
 
+    private class NamedBuilder(
+        val id: String,
+        val name: String,
+        val blockIndex: Int,
+        val weekCount: Int,
+        val currentWeekIndex: Int,
+        val currentSessionIndex: Int,
+        val easierNextWeek: Boolean,
+        val weeks: MutableList<TrainingWeek> = mutableListOf(),
+    ) {
+        fun build() = TrainingProgram(
+            id = id,
+            name = name,
+            block = ProgramBlock(blockIndex, weeks.toList(), weekCount.coerceAtLeast(weeks.size)),
+            currentWeekIndex = currentWeekIndex,
+            currentSessionIndex = currentSessionIndex,
+            easierNextWeek = easierNextWeek,
+        )
+    }
+
     private class WeekBuilder(
         val blockIndex: Int,
         val weekInBlock: Int,
@@ -481,7 +643,7 @@ class LocalStore(
         catalog = ExerciseCatalog().all(),
         profile = UserProfile(),
         diary = Diary(),
-        program = null,
+        programs = emptyList(),
     ),
 ) {
     var snapshot: AppSnapshot = initial

@@ -79,7 +79,7 @@ class RoomSnapshotStore(
             catalog = ExerciseCatalog().all(),
             profile = UserProfile(),
             diary = Diary(),
-            program = null,
+            programs = emptyList(),
         )
     }
 }

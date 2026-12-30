@@ -103,6 +103,23 @@ class CatalogAndProfileTest {
             listOf(MandatoryExercises.SQUAT_LOW_BAR, MandatoryExercises.BENCH, MandatoryExercises.DEADLIFT_CONVENTIONAL),
         )
         assertIs<DomainResult.Ok<UserProfile>>(different)
+        assertEquals("выключено", ProfileRules.priorityBlockReason(catalog, disabledProfile(), MandatoryExercises.SQUAT_LOW_BAR))
+        val withBench = UserProfile(priorityExerciseIds = listOf(MandatoryExercises.BENCH))
+        assertEquals("другая группа", ProfileRules.priorityBlockReason(catalog, withBench, MandatoryExercises.DIPS))
+        val three = UserProfile(
+            priorityExerciseIds = listOf(
+                MandatoryExercises.SQUAT_LOW_BAR,
+                MandatoryExercises.BENCH,
+                MandatoryExercises.DEADLIFT_CONVENTIONAL,
+            ),
+        )
+        assertEquals("уже выбрано 3", ProfileRules.priorityBlockReason(catalog, three, MandatoryExercises.PULLUP_PRONATED))
+    }
+
+    private fun disabledProfile(): UserProfile {
+        val catalog = ExerciseCatalog()
+        val disabled = ProfileRules.setDisabled(catalog, UserProfile(), MandatoryExercises.SQUAT_LOW_BAR, true)
+        return (disabled as DomainResult.Ok).value
     }
 
     @Test

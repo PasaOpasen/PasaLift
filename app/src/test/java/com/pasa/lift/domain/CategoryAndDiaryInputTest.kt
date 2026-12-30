@@ -78,4 +78,125 @@ class CategoryAndDiaryInputTest {
         assertEquals(3, adjusted.size)
         assertTrue((adjusted.last().weightKg ?: 0.0) < 100.0)
     }
+
+    @Test
+    fun actualRpeChangesNextSetWeightAndReps() {
+        val bench = ExerciseCatalog().require(MandatoryExercises.BENCH)
+        val planned = listOf(
+            PlannedSet(SetKind.TOP, reps = 4, targetRpe = 8.0, weightKg = 100.0),
+            PlannedSet(SetKind.BACKOFF, reps = 4, targetRpe = 7.0, weightKg = 90.0),
+            PlannedSet(SetKind.BACKOFF, reps = 4, targetRpe = 7.0, weightKg = 90.0),
+        )
+        val hard = SessionSetAdjuster.afterInput(
+            bench,
+            80.0,
+            planned,
+            listOf(
+                LoggedSet(SetKind.TOP, weightKg = 100.0, reps = 4, rpe = 9.5),
+                LoggedSet(SetKind.BACKOFF, weightKg = 90.0, reps = 4),
+                LoggedSet(SetKind.BACKOFF, weightKg = 90.0, reps = 4),
+            ),
+        )
+        val easy = SessionSetAdjuster.afterInput(
+            bench,
+            80.0,
+            planned,
+            listOf(
+                LoggedSet(SetKind.TOP, weightKg = 100.0, reps = 4, rpe = 6.5),
+                LoggedSet(SetKind.BACKOFF, weightKg = 90.0, reps = 4),
+                LoggedSet(SetKind.BACKOFF, weightKg = 90.0, reps = 4),
+            ),
+        )
+        val hardBackoff = hard.first { it.kind == SetKind.BACKOFF }
+        val easyBackoff = easy.first { it.kind == SetKind.BACKOFF }
+        assertTrue(
+            (hardBackoff.weightKg ?: 0.0) < (easyBackoff.weightKg ?: 0.0) ||
+                hardBackoff.reps != easyBackoff.reps,
+        )
+        assertTrue(hardBackoff.reps in 1..20)
+        assertTrue(easyBackoff.reps in 1..20)
+        assertTrue(hardBackoff.rpe == null)
+        assertTrue(easyBackoff.rpe == null)
+    }
+
+    @Test
+    fun severalNamedProgramsCanExistTogether() {
+        val estimates = MandatoryExercises.all().associate { it.id to LiftEstimate(it.id, 150.0) }
+        val engine = PasaLiftEngine(
+            profile = UserProfile(
+                trainingDaysPerWeek = 3,
+                bodyWeightKg = 80.0,
+                priorityExerciseIds = listOf(MandatoryExercises.BENCH),
+                estimates = estimates,
+            ),
+        )
+        val first = engine.generateProgram("Сила")
+        val second = engine.generateProgram("Объём")
+        assertTrue(first is DomainResult.Ok)
+        assertTrue(second is DomainResult.Ok)
+        assertEquals(2, engine.programs.size)
+        val empty = engine.generateProgram("  ")
+        assertTrue(empty is DomainResult.Err)
+        val duplicate = engine.generateProgram("сила")
+        assertTrue(duplicate is DomainResult.Err)
+        engine.selectProgram((first as DomainResult.Ok).value.id)
+        assertEquals("Сила", engine.snapshot().activeProgram?.name)
+        val renamed = engine.renameProgram((first as DomainResult.Ok).value.id, "Пик")
+        assertTrue(renamed is DomainResult.Ok)
+        assertEquals("Пик", engine.programs.first { it.id == (first as DomainResult.Ok).value.id }.name)
+        val emptyRename = engine.renameProgram((first as DomainResult.Ok).value.id, "  ")
+        assertTrue(emptyRename is DomainResult.Err)
+        val duplicateRename = engine.renameProgram((first as DomainResult.Ok).value.id, "объём")
+        assertTrue(duplicateRename is DomainResult.Err)
+    }
+
+    @Test
+    fun unfinishedWorkoutDraftSurvivesReload() {
+        val estimates = MandatoryExercises.all().associate { it.id to LiftEstimate(it.id, 150.0) }
+        val engine = PasaLiftEngine(
+            profile = UserProfile(
+                trainingDaysPerWeek = 3,
+                bodyWeightKg = 80.0,
+                priorityExerciseIds = listOf(MandatoryExercises.BENCH),
+                estimates = estimates,
+            ),
+        )
+        engine.generateProgram("Основная")
+        val programId = engine.activeProgramId!!
+        engine.saveWorkoutDraft(
+            WorkoutDraft(
+                programId = programId,
+                weekIndex = 0,
+                sessionIndex = 0,
+                note = "черновик",
+                extraName = "жим лёжа",
+                exercises = listOf(
+                    LoggedExercise(
+                        MandatoryExercises.BENCH,
+                        listOf(LoggedSet(SetKind.TOP, weightKg = 100.0, reps = 4, rpe = 8.0, completed = true)),
+                    ),
+                ),
+            ),
+        )
+        val restored = BackupCodec.decode(BackupCodec.encode(engine.snapshot()), engine.snapshot())
+        assertTrue(restored is DomainResult.Ok)
+        val draft = (restored as DomainResult.Ok).value.workoutDrafts.single()
+        assertEquals("черновик", draft.note)
+        assertEquals(100.0, draft.exercises.single().sets.single().weightKg)
+        engine.recordWorkout(
+            WorkoutLog(
+                id = "done",
+                weekIndex = 0,
+                sessionIndex = 0,
+                completed = true,
+                exercises = listOf(
+                    LoggedExercise(
+                        MandatoryExercises.BENCH,
+                        listOf(LoggedSet(SetKind.TOP, weightKg = 100.0, reps = 4, rpe = 8.0, completed = true)),
+                    ),
+                ),
+            ),
+        )
+        assertTrue(engine.workoutDrafts.isEmpty())
+    }
 }

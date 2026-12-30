@@ -4,7 +4,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.List
 import androidx.compose.material.icons.outlined.DateRange
-import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
@@ -40,25 +39,19 @@ fun PasaLiftApp(viewModel: PasaLiftViewModel) {
                     selected = tab == 0,
                     onClick = { tab = 0 },
                     icon = { Icon(Icons.Outlined.Person, contentDescription = "Профиль") },
-                    label = { Text("Профиль") },
+                    label = { Text("Профиль", maxLines = 1, softWrap = false) },
                 )
                 NavigationBarItem(
                     selected = tab == 1,
                     onClick = { tab = 1 },
                     icon = { Icon(Icons.AutoMirrored.Outlined.List, contentDescription = "Каталог") },
-                    label = { Text("Каталог") },
+                    label = { Text("Каталог", maxLines = 1, softWrap = false) },
                 )
                 NavigationBarItem(
                     selected = tab == 2,
                     onClick = { tab = 2 },
                     icon = { Icon(Icons.Outlined.DateRange, contentDescription = "Программа") },
-                    label = { Text("Программа") },
-                )
-                NavigationBarItem(
-                    selected = tab == 3,
-                    onClick = { tab = 3 },
-                    icon = { Icon(Icons.Outlined.Edit, contentDescription = "Дневник") },
-                    label = { Text("Дневник") },
+                    label = { Text("Программа", maxLines = 1, softWrap = false) },
                 )
             }
         },
@@ -67,8 +60,7 @@ fun PasaLiftApp(viewModel: PasaLiftViewModel) {
         when (tab) {
             0 -> ProfileScreen(viewModel, modifier)
             1 -> CatalogScreen(viewModel, modifier)
-            2 -> ProgramScreen(viewModel, modifier)
-            else -> DiaryScreen(viewModel, modifier)
+            else -> ProgramScreen(viewModel, modifier)
         }
     }
 }

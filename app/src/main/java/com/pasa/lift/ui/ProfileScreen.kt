@@ -5,15 +5,12 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -25,11 +22,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.pasa.lift.domain.CategoryRules
+import com.pasa.lift.domain.ProfileRules
 import com.pasa.lift.domain.ProgramRules
 import com.pasa.lift.domain.RpeScale
-import com.pasa.lift.domain.TrainingMode
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ProfileScreen(viewModel: PasaLiftViewModel, modifier: Modifier = Modifier) {
     val state = viewModel.state
@@ -54,33 +51,31 @@ fun ProfileScreen(viewModel: PasaLiftViewModel, modifier: Modifier = Modifier) {
         modifier = modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Text("Профиль", style = MaterialTheme.typography.headlineSmall)
-        Text("Сводка", style = MaterialTheme.typography.titleMedium)
         Text("RPE — оценка тяжести подхода от 6 до 10. Чем выше число, тем меньше запас до отказа.")
         RpeScale.choices().forEach { choice ->
-            Text(RpeScale.display(choice.rpe))
+            OneLineText(RpeScale.display(choice.rpe))
         }
-        Text("Личный рекорд записывается во вкладке каталога. Если RPE не выбран, считается 10.")
         Text("Дни в неделю")
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        ScrollRow {
             (2..6).forEach { days ->
-                FilterChip(
+                ScrollChip(
                     selected = profile.trainingDaysPerWeek == days,
                     onClick = { viewModel.setDays(days) },
-                    label = { Text("$days") },
+                    label = "$days",
                 )
             }
         }
-        Text("Длина программы")
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Длина новой программы")
+        ScrollRow {
             ProgramRules.ALLOWED_WEEKS.forEach { weeks ->
-                FilterChip(
+                ScrollChip(
                     selected = profile.programWeeks == weeks,
                     onClick = { viewModel.setProgramWeeks(weeks) },
-                    label = { Text("$weeks нед.") },
+                    label = "$weeks нед.",
                 )
             }
         }
@@ -92,25 +87,42 @@ fun ProfileScreen(viewModel: PasaLiftViewModel, modifier: Modifier = Modifier) {
             },
             label = { Text("Вес тела, кг") },
             modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
         )
-        Text("Развитие силы: выберите 1, 2 или 3 упражнения из разных групп.")
+        Text("Развитие силы: 1, 2 или 3 упражнения из разных групп.")
         Text("В одной группе можно взять только одно упражнение с высоким влиянием.")
-        state.exercises.filter { !it.disabled && it.currentMode != TrainingMode.CORE_SKILL }
-            .forEach { exercise ->
-                FilterChip(
-                    selected = exercise.id in profile.priorityExerciseIds,
-                    onClick = { viewModel.togglePriority(exercise.id) },
-                    label = { Text(exercise.name) },
-                )
+        CategoryRules.displayOrder.forEach { category ->
+            val group = state.exercises.filter { exercise ->
+                exercise.categories.any { it.category == category } ||
+                    (exercise.categories.isEmpty() && exercise.primaryCategory() == category)
             }
-        Button(onClick = { viewModel.generateProgram() }, modifier = Modifier.fillMaxWidth()) {
-            Text("Собрать программу")
+            if (group.isEmpty()) return@forEach
+            Text(Labels.category(category), style = MaterialTheme.typography.titleMedium)
+            group.forEach { exercise ->
+                val selected = exercise.id in profile.priorityExerciseIds
+                val reason = ProfileRules.priorityBlockReason(
+                    viewModel.currentEngine().catalog,
+                    profile,
+                    exercise.id,
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.fillMaxWidth()) {
+                    ScrollRow {
+                        ScrollChip(
+                            selected = selected,
+                            onClick = { viewModel.togglePriority(exercise.id) },
+                            enabled = selected || reason == null,
+                            label = if (reason == null) exercise.name else "${exercise.name} · $reason",
+                        )
+                    }
+                    OneLineText(CategoryRules.describe(exercise), style = MaterialTheme.typography.bodySmall)
+                }
+            }
         }
         Button(onClick = { createBackup.launch("PasaLift-backup.txt") }, modifier = Modifier.fillMaxWidth()) {
-            Text("Сохранить резервную копию")
+            Text("Сохранить резервную копию", maxLines = 1, softWrap = false)
         }
         Button(onClick = { openBackup.launch(arrayOf("text/*", "*/*")) }, modifier = Modifier.fillMaxWidth()) {
-            Text("Восстановить из копии")
+            Text("Восстановить из копии", maxLines = 1, softWrap = false)
         }
     }
 }

@@ -24,6 +24,7 @@ import com.pasa.lift.domain.TrainingMode
 import com.pasa.lift.domain.UserProfile
 import com.pasa.lift.domain.WeightAccounting
 import com.pasa.lift.domain.WeightMath
+import com.pasa.lift.domain.WorkoutDraft
 import com.pasa.lift.domain.WorkoutLog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -108,7 +109,11 @@ class PasaLiftViewModel(
         val system = PredictedDailyMax.systemWeightKg(exercise, rounded, engine.profile.bodyWeightKg)
         val estimate = system?.let { PredictedDailyMax.estimate(it, reps, rpe) }
         if (estimate == null) {
-            state = state.copy(message = "Рекорд не посчитался. Нужны повторы 1–10 и RPE от 6 до 10.")
+            if (reps in 1..20) {
+                publish()
+            } else {
+                state = state.copy(message = "Рекорд не посчитался. Нужны повторы 1–10 и RPE от 6 до 10.")
+            }
             return
         }
         val estimates = engine.profile.estimates.toMutableMap()
@@ -122,13 +127,43 @@ class PasaLiftViewModel(
         updateProfile(engine.profile.copy(estimates = estimates), silent = true)
     }
 
-    fun generateProgram() {
-        when (val result = engine.generateProgram()) {
+    fun generateProgram(name: String) {
+        when (val result = engine.generateProgram(name)) {
             is DomainResult.Ok -> {
-                persistAndPublish(result.messages.firstOrNull() ?: "Программа собрана.")
+                persistAndPublish(result.messages.firstOrNull() ?: "Программа «${result.value.name}» собрана.")
             }
             is DomainResult.Err -> state = state.copy(message = result.message)
         }
+    }
+
+    fun selectProgram(id: String) {
+        when (val result = engine.selectProgram(id)) {
+            is DomainResult.Ok -> persistAndPublish()
+            is DomainResult.Err -> state = state.copy(message = result.message)
+        }
+    }
+
+    fun deleteProgram(id: String, confirmed: Boolean) {
+        when (val result = engine.deleteProgram(id, confirmed)) {
+            is DomainResult.Ok -> persistAndPublish("Программа удалена.")
+            is DomainResult.Err -> state = state.copy(message = result.message)
+        }
+    }
+
+    fun renameProgram(id: String, name: String) {
+        when (val result = engine.renameProgram(id, name)) {
+            is DomainResult.Ok -> persistAndPublish("Программа переименована.")
+            is DomainResult.Err -> state = state.copy(message = result.message)
+        }
+    }
+
+    fun saveWorkoutDraft(draft: WorkoutDraft) {
+        engine.saveWorkoutDraft(draft)
+        val snapshot = engine.snapshot()
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { store.save(snapshot) }
+        }
+        state = state.copy(snapshot = snapshot, exercises = engine.catalog.withProfile(engine.profile))
     }
 
     fun setDisabled(exerciseId: String, disabled: Boolean) {
@@ -248,6 +283,7 @@ class PasaLiftViewModel(
                 completed = true,
                 exercises = logged,
                 note = note.ifBlank { null },
+                programId = engine.activeProgramId,
             ),
         )
         persistAndPublish(recovered.messages.firstOrNull() ?: "Тренировка записана.")
