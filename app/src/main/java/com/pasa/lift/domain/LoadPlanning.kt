@@ -19,81 +19,95 @@ object RestPlanner {
 }
 
 object WarmupPlanner {
+    fun forMode(
+        mode: TrainingMode,
+        workingWeightKg: Double?,
+        accounting: WeightAccounting,
+        bodyWeightKg: Double?,
+    ): List<PlannedSet> {
+        val minSets = ProgramRules.warmupMinSets(mode)
+        val work = workingWeightKg ?: defaultWorking(accounting, bodyWeightKg)
+        return buildWarmup(minSets, work, accounting, bodyWeightKg, includeEmptyBar = mode == TrainingMode.STRENGTH)
+    }
+
     fun forStrength(
         workingWeightKg: Double,
         accounting: WeightAccounting,
         bodyWeightKg: Double?,
     ): List<PlannedSet> {
-        if (workingWeightKg <= 0.0) return emptyList()
-        val light = workingWeightKg < 60.0
-        if (light) {
-            val warmup = prescribedLoad(workingWeightKg * 0.5, accounting, bodyWeightKg)
-            return listOf(
-                PlannedSet(
-                    kind = SetKind.WARMUP,
-                    reps = 8,
-                    repsMin = 8,
-                    repsMax = 10,
-                    weightKg = warmup.first,
-                    addedWeightKg = warmup.second,
-                ),
-            )
-        }
-
-        val scheme = listOf(8, 6, 4, 2, 1)
-        val start = if (accounting == WeightAccounting.EXTERNAL && workingWeightKg >= 80.0) {
-            20.0.coerceAtMost(workingWeightKg * 0.5)
-        } else {
-            workingWeightKg * 0.5
-        }
-        val sets = mutableListOf<PlannedSet>()
-        var current = WeightMath.roundNearest(start).coerceAtLeast(WeightMath.STEP_KG)
-        scheme.forEachIndexed { index, reps ->
-            if (current >= workingWeightKg - WeightMath.STEP_KG) return@forEachIndexed
-            val load = prescribedLoad(current, accounting, bodyWeightKg)
-            sets += PlannedSet(
-                kind = SetKind.WARMUP,
-                reps = reps,
-                weightKg = load.first,
-                addedWeightKg = load.second,
-            )
-            val remaining = workingWeightKg - current
-            val step = when {
-                remaining > 40.0 -> 20.0
-                remaining > 20.0 -> 15.0
-                else -> 10.0
-            }
-            current = WeightMath.roundNearest(current + step)
-            if (index == scheme.lastIndex) return@forEachIndexed
-        }
-        return sets.ifEmpty {
-            val load = prescribedLoad(workingWeightKg * 0.5, accounting, bodyWeightKg)
-            listOf(
-                PlannedSet(
-                    kind = SetKind.WARMUP,
-                    reps = 8,
-                    weightKg = load.first,
-                    addedWeightKg = load.second,
-                ),
-            )
-        }
+        return forMode(TrainingMode.STRENGTH, workingWeightKg, accounting, bodyWeightKg)
     }
 
     fun shortWarmup(
         workingWeightKg: Double?,
         accounting: WeightAccounting,
         bodyWeightKg: Double?,
+        mode: TrainingMode = TrainingMode.VOLUME,
     ): List<PlannedSet> {
-        if (workingWeightKg == null || workingWeightKg < 40.0) return emptyList()
-        val load = prescribedLoad(workingWeightKg * 0.5, accounting, bodyWeightKg)
-        return listOf(
+        return forMode(mode, workingWeightKg, accounting, bodyWeightKg)
+    }
+
+    private fun defaultWorking(accounting: WeightAccounting, bodyWeightKg: Double?): Double {
+        return when (accounting) {
+            WeightAccounting.BODYWEIGHT_PLUS_LOAD, WeightAccounting.BODYWEIGHT_ONLY -> bodyWeightKg ?: 40.0
+            else -> 40.0
+        }
+    }
+
+    private fun buildWarmup(
+        minSets: Int,
+        workingWeightKg: Double,
+        accounting: WeightAccounting,
+        bodyWeightKg: Double?,
+        includeEmptyBar: Boolean,
+    ): List<PlannedSet> {
+        val repsScheme = listOf(8, 6, 4, 2, 1, 1)
+        val weights = warmupWeights(minSets, workingWeightKg, accounting, includeEmptyBar)
+        return weights.mapIndexed { index, system ->
+            val load = prescribedLoad(system, accounting, bodyWeightKg)
             PlannedSet(
                 kind = SetKind.WARMUP,
-                reps = 6,
+                reps = repsScheme.getOrElse(index) { 1 },
                 weightKg = load.first,
                 addedWeightKg = load.second,
-            ),
-        )
+            )
+        }
+    }
+
+    private fun warmupWeights(
+        minSets: Int,
+        workingWeightKg: Double,
+        accounting: WeightAccounting,
+        includeEmptyBar: Boolean,
+    ): List<Double> {
+        val work = workingWeightKg.coerceAtLeast(WeightMath.PROGRAM_STEP_KG)
+        val start = when {
+            includeEmptyBar && accounting == WeightAccounting.EXTERNAL -> WeightMath.EMPTY_BAR_KG.coerceAtMost(work)
+            accounting == WeightAccounting.BODYWEIGHT_PLUS_LOAD || accounting == WeightAccounting.BODYWEIGHT_ONLY -> 0.0
+            else -> WeightMath.roundDownProgram(work * 0.4).coerceAtLeast(WeightMath.PROGRAM_STEP_KG)
+        }
+        val last = WeightMath.roundDownProgram((work - WeightMath.PROGRAM_STEP_KG).coerceAtLeast(start))
+        if (minSets <= 1) return listOf(start)
+        val span = (last - start).coerceAtLeast(0.0)
+        return (0 until minSets).map { index ->
+            val raw = if (span < WeightMath.PROGRAM_STEP_KG) {
+                start
+            } else {
+                start + span * index / (minSets - 1)
+            }
+            val rounded = if (accounting == WeightAccounting.BODYWEIGHT_PLUS_LOAD || accounting == WeightAccounting.BODYWEIGHT_ONLY) {
+                WeightMath.roundDownProgram(raw).coerceAtLeast(0.0)
+            } else {
+                WeightMath.roundDownProgram(raw).coerceAtLeast(WeightMath.PROGRAM_STEP_KG)
+            }
+            rounded.coerceAtMost(last.coerceAtLeast(start))
+        }.let { values ->
+            if (includeEmptyBar && accounting == WeightAccounting.EXTERNAL) {
+                listOf(WeightMath.EMPTY_BAR_KG.coerceAtMost(work)) + values.drop(1)
+            } else {
+                values
+            }
+        }
     }
 
     private fun prescribedLoad(
@@ -101,11 +115,13 @@ object WarmupPlanner {
         accounting: WeightAccounting,
         bodyWeightKg: Double?,
     ): Pair<Double?, Double?> {
-        val rounded = WeightMath.roundNearest(systemKg).coerceAtLeast(0.0)
+        val rounded = if (systemKg <= 0.0) 0.0 else WeightMath.roundDownProgram(systemKg)
         return when (accounting) {
             WeightAccounting.BODYWEIGHT_PLUS_LOAD -> {
                 val body = bodyWeightKg ?: 0.0
-                val added = WeightMath.roundDown((rounded - body).coerceAtLeast(0.0))
+                val added = WeightMath.roundDownProgram((rounded - body).coerceAtLeast(0.0)).let {
+                    if (rounded <= body) 0.0 else it
+                }
                 body to added
             }
             WeightAccounting.BODYWEIGHT_ONLY -> (bodyWeightKg ?: rounded) to 0.0
@@ -116,12 +132,12 @@ object WarmupPlanner {
 
 object TopSetBackoff {
     fun backoffWeightKg(topWeightKg: Double, predictedMaxKg: Double?, reps: Int, topRpe: Double): Double {
-        val byPercent = WeightMath.roundDown(topWeightKg * 0.93)
+        val byPercent = WeightMath.roundDownProgram(topWeightKg * 0.93)
         val byRpe = predictedMaxKg?.let {
             PredictedDailyMax.workingWeightKg(it, reps, (topRpe - 1.0).coerceAtLeast(6.5))
         }
         val candidate = listOfNotNull(byRpe, byPercent).minOrNull() ?: byPercent
-        return candidate.coerceAtMost(topWeightKg - WeightMath.STEP_KG).coerceAtLeast(WeightMath.STEP_KG)
+        return candidate.coerceAtMost(topWeightKg - WeightMath.PROGRAM_STEP_KG).coerceAtLeast(WeightMath.PROGRAM_STEP_KG)
     }
 
     fun adjustAfterTopSet(
@@ -183,8 +199,7 @@ object SetPlanner {
 
         val topWeight = PredictedDailyMax.workingWeightKg(predictedMaxKg, topReps, topRpe)
             ?: return emptyList()
-        val systemWeight = topWeight
-        val warmup = WarmupPlanner.forStrength(systemWeight, exercise.accounting, bodyWeightKg)
+        val warmup = WarmupPlanner.forStrength(topWeight, exercise.accounting, bodyWeightKg)
         val top = plannedLoadSet(SetKind.TOP, topReps, topRpe, topWeight, exercise, bodyWeightKg)
         val backoffCount = when {
             deload -> 1
@@ -210,7 +225,7 @@ object SetPlanner {
         val sets = if (deload) 2 else if (heavyVariation) 4 else 3
         val reps = 6
         val rpe = if (deload) 7.0 else 7.5
-        val warmup = WarmupPlanner.shortWarmup(workingWeightKg, exercise.accounting, bodyWeightKg)
+        val warmup = WarmupPlanner.forMode(TrainingMode.VARIATION, workingWeightKg, exercise.accounting, bodyWeightKg)
         val working = List(sets) {
             plannedLoadSet(SetKind.WORKING, reps, rpe, workingWeightKg, exercise, bodyWeightKg, repsMin = 5, repsMax = 8)
         }
@@ -225,7 +240,7 @@ object SetPlanner {
     ): List<PlannedSet> {
         val deload = weekInBlock == 4
         val sets = if (deload) 2 else 3
-        val warmup = WarmupPlanner.shortWarmup(workingWeightKg, exercise.accounting, bodyWeightKg)
+        val warmup = WarmupPlanner.forMode(TrainingMode.VOLUME, workingWeightKg, exercise.accounting, bodyWeightKg)
         val working = List(sets) {
             plannedLoadSet(
                 kind = SetKind.WORKING,
@@ -241,11 +256,13 @@ object SetPlanner {
         return warmup + working
     }
 
-    fun coreSets(weekInBlock: Int): List<PlannedSet> {
+    fun coreSets(weekInBlock: Int, exercise: Exercise, bodyWeightKg: Double?): List<PlannedSet> {
         val sets = if (weekInBlock == 4) 2 else 3
-        return List(sets) {
+        val warmup = WarmupPlanner.forMode(TrainingMode.CORE_SKILL, null, exercise.accounting, bodyWeightKg)
+        val working = List(sets) {
             PlannedSet(kind = SetKind.WORKING, reps = 10, repsMin = 8, repsMax = 12)
         }
+        return warmup + working
     }
 
     private fun plannedLoadSet(
@@ -276,13 +293,14 @@ object SetPlanner {
         bodyWeightKg: Double?,
     ): Pair<Double?, Double?> {
         if (systemWeight == null) return null to null
+        val rounded = WeightMath.roundDownProgram(systemWeight)
         return when (accounting) {
             WeightAccounting.BODYWEIGHT_PLUS_LOAD -> {
-                val body = bodyWeightKg ?: return systemWeight to 0.0
-                body to WeightMath.roundDown((systemWeight - body).coerceAtLeast(0.0))
+                val body = bodyWeightKg ?: return rounded to 0.0
+                body to WeightMath.roundDownProgram((rounded - body).coerceAtLeast(0.0))
             }
-            WeightAccounting.BODYWEIGHT_ONLY -> (bodyWeightKg ?: systemWeight) to 0.0
-            else -> systemWeight to null
+            WeightAccounting.BODYWEIGHT_ONLY -> (bodyWeightKg ?: rounded) to 0.0
+            else -> rounded to null
         }
     }
 }

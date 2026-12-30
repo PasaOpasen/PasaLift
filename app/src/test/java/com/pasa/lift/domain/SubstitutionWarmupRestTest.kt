@@ -7,9 +7,9 @@ import kotlin.test.assertTrue
 
 class SubstitutionWarmupRestTest {
     @Test
-    fun missingTrapBarKeepsFloorPullWhenPossible() {
+    fun disabledTrapBarKeepsFloorPullWhenPossible() {
         val catalog = ExerciseCatalog()
-        val profile = UserProfile(availableEquipment = Equipment.entries.toSet() - Equipment.TRAP_BAR)
+        val profile = UserProfile(disabledExerciseIds = setOf(MandatoryExercises.TRAP_BAR))
         val trap = catalog.require(MandatoryExercises.TRAP_BAR)
         val outcome = SubstitutionEngine.resolve(trap, catalog, profile, ExerciseRole.VARIATION, weekHasHeavyFloorPull = false)
         assertNotNull(outcome.exercise)
@@ -17,27 +17,33 @@ class SubstitutionWarmupRestTest {
     }
 
     @Test
-    fun missingTrapBarOnHeavyDayFallsBackToRomanianDeadlift() {
+    fun disabledTrapBarOnHeavyDayFallsBackToRomanianDeadlift() {
         val catalog = ExerciseCatalog()
-        val profile = UserProfile(availableEquipment = Equipment.entries.toSet() - Equipment.TRAP_BAR)
+        val profile = UserProfile(disabledExerciseIds = setOf(MandatoryExercises.TRAP_BAR))
         val trap = catalog.require(MandatoryExercises.TRAP_BAR)
         val outcome = SubstitutionEngine.resolve(trap, catalog, profile, ExerciseRole.HEAVY, weekHasHeavyFloorPull = true)
         assertEquals(MandatoryExercises.RDL, outcome.exercise?.id)
     }
 
     @Test
-    fun missingPullupBarGoesToPulldown() {
+    fun disabledPullupGoesToPulldown() {
         val catalog = ExerciseCatalog()
-        val profile = UserProfile(availableEquipment = Equipment.entries.toSet() - Equipment.PULLUP_BAR)
+        val profile = UserProfile(
+            disabledExerciseIds = setOf(
+                MandatoryExercises.PULLUP_PRONATED,
+                MandatoryExercises.PULLUP_SUPINATED,
+                MandatoryExercises.PULLUP_NEUTRAL,
+            ),
+        )
         val pullup = catalog.require(MandatoryExercises.PULLUP_PRONATED)
         val outcome = SubstitutionEngine.resolve(pullup, catalog, profile, ExerciseRole.PRIORITY, false)
         assertEquals(MandatoryExercises.LAT_PULLDOWN, outcome.exercise?.id)
     }
 
     @Test
-    fun missingTBarGoesToRomanianDeadlift() {
+    fun disabledTBarGoesToRomanianDeadlift() {
         val catalog = ExerciseCatalog()
-        val profile = UserProfile(availableEquipment = Equipment.entries.toSet() - Equipment.T_BAR)
+        val profile = UserProfile(disabledExerciseIds = setOf(MandatoryExercises.RDL_TBAR))
         val tbar = catalog.require(MandatoryExercises.RDL_TBAR)
         val outcome = SubstitutionEngine.resolve(tbar, catalog, profile, ExerciseRole.VARIATION, false)
         assertEquals(MandatoryExercises.RDL, outcome.exercise?.id)
@@ -70,12 +76,17 @@ class SubstitutionWarmupRestTest {
     @Test
     fun strengthWarmupIsMarkedAndExcludedFromVolume() {
         val sets = WarmupPlanner.forStrength(160.0, WeightAccounting.EXTERNAL, 80.0)
-        assertTrue(sets.isNotEmpty())
+        assertTrue(sets.size >= 4)
+        assertEquals(WeightMath.EMPTY_BAR_KG, sets.first().weightKg)
         assertTrue(sets.all { it.kind == SetKind.WARMUP })
         assertTrue(sets.none { it.countsTowardWorkingVolume })
         val light = WarmupPlanner.forStrength(40.0, WeightAccounting.EXTERNAL, 80.0)
-        assertEquals(1, light.size)
+        assertTrue(light.size >= 4)
         assertEquals(SetKind.WARMUP, light.first().kind)
+        val variation = WarmupPlanner.forMode(TrainingMode.VARIATION, 80.0, WeightAccounting.EXTERNAL, 80.0)
+        assertTrue(variation.size >= 3)
+        val volume = WarmupPlanner.forMode(TrainingMode.VOLUME, 80.0, WeightAccounting.EXTERNAL, 80.0)
+        assertTrue(volume.size >= 2)
     }
 
     @Test

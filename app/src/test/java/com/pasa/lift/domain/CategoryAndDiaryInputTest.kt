@@ -40,7 +40,23 @@ class CategoryAndDiaryInputTest {
             val generated = (assembled as DomainResult.Ok).value
             val dayReport = ConstraintChecker.check(generated, ExerciseCatalog())
             assertTrue(dayReport.ok, "days=$days ${dayReport.violations}")
+            generated.sessions.forEach { session ->
+                assertTrue(session.exercises.size <= 5)
+            }
         }
+    }
+
+    @Test
+    fun sessionRejectsTwoHighInfluenceExercises() {
+        val catalog = ExerciseCatalog()
+        val bench = catalog.require(MandatoryExercises.BENCH)
+        val dips = catalog.require(MandatoryExercises.DIPS)
+        val violations = CategoryRules.checkSession(listOf(bench, dips))
+        assertTrue(violations.isNotEmpty())
+        val mixed = CategoryRules.checkSession(
+            listOf(catalog.require(MandatoryExercises.SQUAT_LOW_BAR), catalog.require(MandatoryExercises.LEG_PRESS)),
+        )
+        assertTrue(mixed.isEmpty())
     }
 
     @Test

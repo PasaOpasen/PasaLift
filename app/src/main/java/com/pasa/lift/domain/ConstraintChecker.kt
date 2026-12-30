@@ -17,7 +17,9 @@ object ConstraintChecker {
         violations += restPresent(week)
         violations += warmupMarked(week)
         violations += volumeCeilings(week)
+        violations += sessionSizeAndOrder(week, catalog)
         violations += categoryCeilings(week, catalog)
+        violations += programGroupCeilings(week, catalog)
         return ConstraintReport(violations)
     }
 
@@ -122,16 +124,15 @@ object ConstraintChecker {
     }
 
     private fun warmupMarked(week: TrainingWeek): List<String> {
-        val unmarked = week.sessions.flatMap { it.exercises }.any { exercise ->
-            exercise.mode == TrainingMode.STRENGTH &&
-                exercise.sets.none { it.kind == SetKind.WARMUP } &&
-                exercise.sets.any { it.kind == SetKind.TOP || it.kind == SetKind.CALIBRATION }
+        val violations = mutableListOf<String>()
+        week.sessions.flatMap { it.exercises }.forEach { exercise ->
+            val warmup = exercise.sets.count { it.kind == SetKind.WARMUP }
+            val min = ProgramRules.warmupMinSets(exercise.mode)
+            if (warmup < min) {
+                violations += "Разминка «${exercise.name}» короче обязательного минимума."
+            }
         }
-        return if (unmarked) {
-            listOf("Для силового упражнения генератор должен предложить разминку.")
-        } else {
-            emptyList()
-        }
+        return violations.distinct()
     }
 
     private fun volumeCeilings(week: TrainingWeek): List<String> {
@@ -154,11 +155,38 @@ object ConstraintChecker {
         return violations
     }
 
+    private fun sessionSizeAndOrder(week: TrainingWeek, catalog: ExerciseCatalog?): List<String> {
+        val violations = mutableListOf<String>()
+        week.sessions.forEach { session ->
+            if (session.exercises.size > ProgramRules.MAX_EXERCISES_PER_SESSION) {
+                violations += "В одной тренировке не больше 5 упражнений."
+            }
+            if (catalog != null) {
+                val costs = session.exercises.map { planned ->
+                    catalog.get(planned.exerciseId)?.fatigueCost ?: FatigueCost.MEDIUM
+                }
+                val ordered = costs.sortedByDescending { it.ordinal }
+                if (costs != ordered) {
+                    violations += "Упражнения тренировки должны идти от тяжёлых к простым."
+                }
+            }
+        }
+        return violations.distinct()
+    }
+
     private fun categoryCeilings(week: TrainingWeek, catalog: ExerciseCatalog?): List<String> {
         if (catalog == null) return emptyList()
         return week.sessions.flatMap { session ->
             val exercises = session.exercises.mapNotNull { planned -> catalog.get(planned.exerciseId) }
             CategoryRules.checkSession(exercises)
         }.distinct()
+    }
+
+    private fun programGroupCeilings(week: TrainingWeek, catalog: ExerciseCatalog?): List<String> {
+        if (catalog == null) return emptyList()
+        val exercises = week.sessions.flatMap { session ->
+            session.exercises.mapNotNull { planned -> catalog.get(planned.exerciseId) }
+        }
+        return CategoryRules.checkProgram(exercises)
     }
 }

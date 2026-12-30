@@ -29,9 +29,11 @@ class RpeAndPredictedMaxTest {
         assertNotNull(squat)
         assertNotNull(hack)
         assertTrue(squat != hack)
-        assertTrue(WeightMath.isOnStep(squat))
+        assertTrue(WeightMath.isOnProgramStep(squat))
+        assertTrue(WeightMath.isOnProgramStep(hack))
         val exact = 200.0 * 0.81
-        assertTrue(squat <= exact + 1e-9)
+        val roundedDown = WeightMath.roundDownProgram(exact)
+        assertTrue(squat == roundedDown || squat == WeightMath.roundNearestProgram(exact))
     }
 
     @Test
@@ -49,6 +51,15 @@ class RpeAndPredictedMaxTest {
     @Test
     fun tableIsNotUsedOutsideRange() {
         assertNull(PredictedDailyMax.workingWeightKg(180.0, 12, 8.0))
-        assertNull(PredictedDailyMax.estimate(100.0, 5, 6.0))
+        assertNotNull(PredictedDailyMax.estimate(100.0, 5, 6.0))
+        assertNull(PredictedDailyMax.estimate(100.0, 5, 5.5))
+    }
+
+    @Test
+    fun calibrationRoundsDownToQuarterStep() {
+        val predicted = PredictedDailyMax.estimateFromRecord(161.3, 5, 8.0)
+        assertNotNull(predicted)
+        assertTrue(WeightMath.isOnStep(predicted))
+        assertEquals(WeightMath.roundDown(161.3), 161.25)
     }
 }

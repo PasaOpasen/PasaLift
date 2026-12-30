@@ -160,6 +160,6 @@ class DiaryBackupTest {
                 ),
             ),
         )
-        assertEquals(121.25, recovered.profile.workingWeightsKg.getValue(MandatoryExercises.LEG_PRESS))
+        assertEquals(122.5, recovered.profile.workingWeightsKg.getValue(MandatoryExercises.LEG_PRESS))
     }
 }

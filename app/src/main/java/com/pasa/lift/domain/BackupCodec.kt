@@ -3,20 +3,21 @@ package com.pasa.lift.domain
 object BackupCodec {
     private const val HEADER_V1 = "PASALIFT_BACKUP_V1"
     private const val HEADER_V2 = "PASALIFT_BACKUP_V2"
+    private const val HEADER_V3 = "PASALIFT_BACKUP_V3"
 
     fun encode(snapshot: AppSnapshot): String {
         val lines = mutableListOf<String>()
-        lines += HEADER_V2
+        lines += HEADER_V3
         lines += "days=${snapshot.profile.trainingDaysPerWeek}"
+        lines += "programWeeks=${snapshot.profile.programWeeks}"
         lines += "body=${snapshot.profile.bodyWeightKg ?: ""}"
-        lines += "equipment=${snapshot.profile.availableEquipment?.joinToString(",") { it.name } ?: ""}"
         lines += "priorities=${snapshot.profile.priorityExerciseIds.joinToString(",")}"
         lines += "disabled=${snapshot.profile.disabledExerciseIds.joinToString(",")}"
         snapshot.profile.modeOverrides.forEach { (id, mode) ->
             lines += "mode=$id:${mode.name}"
         }
         snapshot.profile.estimates.forEach { (id, estimate) ->
-            lines += "e1rm=$id:${estimate.predictedMaxKg}:${estimate.consecutiveDrops}"
+            lines += "e1rm=$id:${estimate.predictedMaxKg}:${estimate.consecutiveDrops}:${estimate.recordWeightKg ?: ""}:${estimate.recordReps ?: ""}:${estimate.recordRpe}"
         }
         snapshot.profile.workingWeightsKg.forEach { (id, weight) ->
             lines += "work=$id:$weight"
@@ -24,16 +25,19 @@ object BackupCodec {
         snapshot.profile.manualSubstitutions.forEach { substitution ->
             lines += "sub=${substitution.fromExerciseId}:${substitution.toExerciseId}"
         }
+        snapshot.profile.customCategories.forEach { (id, categories) ->
+            lines += "cats=$id:${encodeCategories(categories)}"
+        }
         snapshot.catalog.filterNot { it.mandatory }.forEach { exercise ->
             lines += listOf(
                 "custom",
                 exercise.id,
                 escape(exercise.name),
                 exercise.pattern.name,
-                exercise.equipment.joinToString(",") { it.name },
                 exercise.defaultMode.name,
                 exercise.fatigueCost.name,
                 exercise.accounting.name,
+                encodeCategories(exercise.categories),
             ).joinToString("|")
         }
         snapshot.diary.workouts.forEach { workout ->
@@ -51,14 +55,15 @@ object BackupCodec {
                         set.rpe ?: "",
                         set.durationSeconds ?: "",
                         set.reserveFelt ?: "",
+                        set.completed,
                     ).joinToString("|")
                 }
             }
         }
         snapshot.program?.let { program ->
-            lines += "program=${program.blockIndex}"
+            lines += "program=${program.blockIndex}|${program.weekCount}"
             program.weeks.forEach { week ->
-                lines += "week=${week.weekInBlock}|${week.calibrationOnly}"
+                lines += "week=${week.weekInBlock}|${week.calibrationOnly}|${week.weekNumber}"
                 week.messages.forEach { message ->
                     lines += "weekmsg=${escape(message)}"
                 }
@@ -120,21 +125,23 @@ object BackupCodec {
         val lines = text.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
         require(lines.isNotEmpty())
         val header = lines.first()
-        require(header == HEADER_V1 || header == HEADER_V2)
+        require(header == HEADER_V1 || header == HEADER_V2 || header == HEADER_V3)
         val catalog = ExerciseCatalog()
         var days = 3
+        var programWeeks = ProgramRules.DEFAULT_WEEKS
         var body: Double? = null
-        var equipment: Set<Equipment>? = null
         var priorities = emptyList<String>()
         var disabled = emptySet<String>()
         val modes = mutableMapOf<String, TrainingMode>()
         val estimates = mutableMapOf<String, LiftEstimate>()
         val weights = mutableMapOf<String, Double>()
         val substitutions = mutableListOf<ManualSubstitution>()
+        val customCategories = mutableMapOf<String, List<CategoryLoad>>()
         val workouts = mutableListOf<WorkoutLog>()
         val workoutExercises = mutableMapOf<String, MutableList<LoggedExercise>>()
         var blockIndex: Int? = null
         var storedProgram = false
+        var weekCount = ProgramRules.DEFAULT_WEEKS
         val weeks = mutableListOf<TrainingWeek>()
         var currentWeek: WeekBuilder? = null
         var currentSession: SessionBuilder? = null
@@ -166,11 +173,9 @@ object BackupCodec {
         lines.drop(1).forEach { line ->
             when {
                 line.startsWith("days=") -> days = line.removePrefix("days=").toInt()
+                line.startsWith("programWeeks=") -> programWeeks = line.removePrefix("programWeeks=").toInt()
                 line.startsWith("body=") -> body = line.removePrefix("body=").ifBlank { null }?.toDouble()
-                line.startsWith("equipment=") -> {
-                    val raw = line.removePrefix("equipment=")
-                    equipment = raw.ifBlank { null }?.split(",")?.map { Equipment.valueOf(it) }?.toSet()
-                }
+                line.startsWith("equipment=") -> Unit
                 line.startsWith("priorities=") -> {
                     priorities = line.removePrefix("priorities=").split(",").filter { it.isNotBlank() }
                 }
@@ -183,7 +188,14 @@ object BackupCodec {
                 }
                 line.startsWith("e1rm=") -> {
                     val parts = line.removePrefix("e1rm=").split(":")
-                    estimates[parts[0]] = LiftEstimate(parts[0], parts[1].toDouble(), consecutiveDrops = parts[2].toInt())
+                    estimates[parts[0]] = LiftEstimate(
+                        exerciseId = parts[0],
+                        predictedMaxKg = parts[1].toDouble(),
+                        consecutiveDrops = parts[2].toInt(),
+                        recordWeightKg = parts.getOrNull(3)?.ifBlank { null }?.toDouble(),
+                        recordReps = parts.getOrNull(4)?.ifBlank { null }?.toInt(),
+                        recordRpe = parts.getOrNull(5)?.ifBlank { null }?.toDouble() ?: RpeScale.DEFAULT,
+                    )
                 }
                 line.startsWith("work=") -> {
                     val parts = line.removePrefix("work=").split(":")
@@ -193,21 +205,41 @@ object BackupCodec {
                     val parts = line.removePrefix("sub=").split(":")
                     substitutions += ManualSubstitution(parts[0], parts[1])
                 }
+                line.startsWith("cats=") -> {
+                    val raw = line.removePrefix("cats=")
+                    val id = raw.substringBefore(":")
+                    customCategories[id] = decodeCategories(raw.substringAfter(":", ""))
+                }
                 line.startsWith("custom|") -> {
                     val parts = splitFields(line)
-                    val restored = catalog.putRestoredCustom(
-                        Exercise(
-                            id = parts[1],
-                            name = unescape(parts[2]),
-                            pattern = MovementPattern.valueOf(parts[3]),
-                            equipment = parts[4].split(",").filter { it.isNotBlank() }.map { Equipment.valueOf(it) }.toSet(),
-                            defaultMode = TrainingMode.valueOf(parts[5]),
-                            currentMode = TrainingMode.valueOf(parts[5]),
-                            fatigueCost = FatigueCost.valueOf(parts[6]),
-                            accounting = WeightAccounting.valueOf(parts[7]),
-                            mandatory = false,
-                        ),
-                    )
+                    val restored = if (parts.size >= 8 && parts[4] in TrainingMode.entries.map { it.name }) {
+                        catalog.putRestoredCustom(
+                            Exercise(
+                                id = parts[1],
+                                name = unescape(parts[2]),
+                                pattern = MovementPattern.valueOf(parts[3]),
+                                defaultMode = TrainingMode.valueOf(parts[4]),
+                                currentMode = TrainingMode.valueOf(parts[4]),
+                                fatigueCost = FatigueCost.valueOf(parts[5]),
+                                accounting = WeightAccounting.valueOf(parts[6]),
+                                mandatory = false,
+                                categories = decodeCategories(parts.getOrNull(7).orEmpty()),
+                            ),
+                        )
+                    } else {
+                        catalog.putRestoredCustom(
+                            Exercise(
+                                id = parts[1],
+                                name = unescape(parts[2]),
+                                pattern = MovementPattern.valueOf(parts[3]),
+                                defaultMode = TrainingMode.valueOf(parts[5]),
+                                currentMode = TrainingMode.valueOf(parts[5]),
+                                fatigueCost = FatigueCost.valueOf(parts[6]),
+                                accounting = WeightAccounting.valueOf(parts[7]),
+                                mandatory = false,
+                            ),
+                        )
+                    }
                     require(restored is DomainResult.Ok)
                 }
                 line.startsWith("workout=") -> {
@@ -235,6 +267,7 @@ object BackupCodec {
                         rpe = parts[7].ifBlank { null }?.toDouble(),
                         durationSeconds = parts[8].ifBlank { null }?.toInt(),
                         reserveFelt = parts[9].ifBlank { null }?.toBoolean(),
+                        completed = parts.getOrNull(10)?.ifBlank { null }?.toBoolean() ?: false,
                     )
                     val list = workoutExercises.getValue(workoutId)
                     val existing = list.indexOfFirst { it.exerciseId == exerciseId }
@@ -248,7 +281,9 @@ object BackupCodec {
                 line.startsWith("block=") -> blockIndex = line.removePrefix("block=").toInt()
                 line.startsWith("program=") -> {
                     storedProgram = true
-                    blockIndex = line.removePrefix("program=").toInt()
+                    val parts = splitFields(line.removePrefix("program="))
+                    blockIndex = parts[0].toInt()
+                    weekCount = parts.getOrNull(1)?.toInt() ?: ProgramRules.DEFAULT_WEEKS
                 }
                 line.startsWith("week=") -> {
                     flushWeek()
@@ -257,6 +292,7 @@ object BackupCodec {
                         blockIndex = blockIndex ?: 1,
                         weekInBlock = parts[0].toInt(),
                         calibrationOnly = parts[1].toBoolean(),
+                        weekNumber = parts.getOrNull(2)?.toInt() ?: parts[0].toInt(),
                     )
                 }
                 line.startsWith("weekmsg=") -> {
@@ -306,14 +342,15 @@ object BackupCodec {
         require(days in 2..6)
         val profile = UserProfile(
             trainingDaysPerWeek = days,
+            programWeeks = if (ProgramRules.isAllowedWeeks(programWeeks)) programWeeks else ProgramRules.DEFAULT_WEEKS,
             bodyWeightKg = body,
-            availableEquipment = equipment,
             priorityExerciseIds = priorities,
             modeOverrides = modes,
             disabledExerciseIds = disabled,
             estimates = estimates,
             workingWeightsKg = weights,
             manualSubstitutions = substitutions,
+            customCategories = customCategories,
         )
         val diary = Diary(
             workouts.map { workout ->
@@ -321,7 +358,7 @@ object BackupCodec {
             },
         )
         val program = when {
-            storedProgram && weeks.isNotEmpty() -> ProgramBlock(blockIndex ?: 1, weeks)
+            storedProgram && weeks.isNotEmpty() -> ProgramBlock(blockIndex ?: 1, weeks, weekCount.coerceAtLeast(weeks.size))
             blockIndex != null -> when (val assembled = WeekAssembler.assembleBlock(catalog, profile, blockIndex ?: 1)) {
                 is DomainResult.Ok -> assembled.value
                 is DomainResult.Err -> null
@@ -337,6 +374,21 @@ object BackupCodec {
             currentSessionIndex = sessionIndex,
             easierNextWeek = easier,
         )
+    }
+
+    private fun encodeCategories(categories: List<CategoryLoad>): String {
+        return categories.joinToString(",") { "${it.category.name}:${it.influence.name}" }
+    }
+
+    private fun decodeCategories(raw: String): List<CategoryLoad> {
+        if (raw.isBlank()) return emptyList()
+        return raw.split(",").mapNotNull { item ->
+            val parts = item.split(":")
+            if (parts.size != 2) return@mapNotNull null
+            runCatching {
+                CategoryLoad(ExerciseCategory.valueOf(parts[0]), InfluenceLevel.valueOf(parts[1]))
+            }.getOrNull()
+        }
     }
 
     private fun splitFields(line: String): List<String> {
@@ -384,10 +436,11 @@ object BackupCodec {
         val blockIndex: Int,
         val weekInBlock: Int,
         val calibrationOnly: Boolean,
+        val weekNumber: Int,
         val sessions: MutableList<TrainingSession> = mutableListOf(),
         val messages: MutableList<String> = mutableListOf(),
     ) {
-        fun build() = TrainingWeek(blockIndex, weekInBlock, sessions.toList(), messages.toList(), calibrationOnly)
+        fun build() = TrainingWeek(blockIndex, weekInBlock, sessions.toList(), messages.toList(), calibrationOnly, weekNumber)
     }
 
     private class SessionBuilder(

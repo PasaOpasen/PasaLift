@@ -22,13 +22,13 @@ object SubstitutionEngine {
             val target = resolvedCatalog[manual.toExerciseId]
             if (target != null &&
                 target.pattern == requestedNow.pattern &&
-                EquipmentAvailability.isAvailable(target, profile)
+                ExerciseAvailability.isAvailable(target, profile)
             ) {
                 return SubstitutionOutcome(target, requestedNow)
             }
         }
 
-        if (EquipmentAvailability.isAvailable(requestedNow, profile)) {
+        if (ExerciseAvailability.isAvailable(requestedNow, profile)) {
             return SubstitutionOutcome(requestedNow, null)
         }
 
@@ -38,14 +38,14 @@ object SubstitutionEngine {
                 val samePattern = candidate.pattern == requestedNow.pattern
                 val trapBarFallback = requestedNow.id == MandatoryExercises.TRAP_BAR &&
                     candidate.id == MandatoryExercises.RDL
-                (samePattern || trapBarFallback) && EquipmentAvailability.isAvailable(candidate, profile)
+                (samePattern || trapBarFallback) && ExerciseAvailability.isAvailable(candidate, profile)
             }
 
         val fallback = catalog.withProfile(profile)
             .filter {
                 it.pattern == requestedNow.pattern &&
                     it.id != requestedNow.id &&
-                    EquipmentAvailability.isAvailable(it, profile)
+                    ExerciseAvailability.isAvailable(it, profile)
             }
             .sortedBy { replacementScore(requestedNow, it, role) }
 

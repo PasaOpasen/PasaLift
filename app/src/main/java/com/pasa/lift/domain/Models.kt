@@ -32,18 +32,6 @@ enum class WeightAccounting {
     SIMPLE,
 }
 
-enum class Equipment {
-    BARBELL,
-    TRAP_BAR,
-    T_BAR,
-    HACK_MACHINE,
-    LEG_PRESS,
-    PULLUP_BAR,
-    DIP_BARS,
-    LAT_PULLDOWN,
-    FLOOR_ROW_SPACE,
-}
-
 enum class SetKind {
     WARMUP,
     TOP,
@@ -84,11 +72,10 @@ data class Exercise(
     val id: String,
     val name: String,
     val pattern: MovementPattern,
-    val equipment: Set<Equipment>,
     val defaultMode: TrainingMode,
     val currentMode: TrainingMode,
     val fatigueCost: FatigueCost,
-    val weightStepKg: Double = WeightMath.STEP_KG,
+    val weightStepKg: Double = WeightMath.CALIBRATION_STEP_KG,
     val accounting: WeightAccounting,
     val mandatory: Boolean,
     val disabled: Boolean = false,
@@ -101,6 +88,11 @@ data class Exercise(
 
     fun influenceIn(category: ExerciseCategory): InfluenceLevel? {
         return categories.firstOrNull { it.category == category }?.influence
+    }
+
+    fun countsInGroup(category: ExerciseCategory): Boolean {
+        val influence = influenceIn(category) ?: return false
+        return influence == InfluenceLevel.MEDIUM || influence == InfluenceLevel.HIGH
     }
 }
 
@@ -148,6 +140,7 @@ data class TrainingWeek(
     val sessions: List<TrainingSession>,
     val messages: List<String> = emptyList(),
     val calibrationOnly: Boolean = false,
+    val weekNumber: Int = weekInBlock,
 ) {
     val workingSetCount: Int
         get() = sessions.sumOf { session ->
@@ -160,6 +153,7 @@ data class TrainingWeek(
 data class ProgramBlock(
     val blockIndex: Int,
     val weeks: List<TrainingWeek>,
+    val weekCount: Int = weeks.size,
 )
 
 data class LoggedSet(
@@ -170,6 +164,7 @@ data class LoggedSet(
     val rpe: Double? = null,
     val durationSeconds: Int? = null,
     val reserveFelt: Boolean? = null,
+    val completed: Boolean = false,
 )
 
 data class LoggedExercise(
@@ -193,6 +188,9 @@ data class LiftEstimate(
     val predictedMaxKg: Double,
     val lastUpdatedWorkoutId: String? = null,
     val consecutiveDrops: Int = 0,
+    val recordWeightKg: Double? = null,
+    val recordReps: Int? = null,
+    val recordRpe: Double = RpeScale.DEFAULT,
 )
 
 data class ManualSubstitution(
@@ -202,14 +200,15 @@ data class ManualSubstitution(
 
 data class UserProfile(
     val trainingDaysPerWeek: Int = 3,
+    val programWeeks: Int = ProgramRules.DEFAULT_WEEKS,
     val bodyWeightKg: Double? = null,
-    val availableEquipment: Set<Equipment>? = null,
     val priorityExerciseIds: List<String> = emptyList(),
     val modeOverrides: Map<String, TrainingMode> = emptyMap(),
     val disabledExerciseIds: Set<String> = emptySet(),
     val estimates: Map<String, LiftEstimate> = emptyMap(),
     val workingWeightsKg: Map<String, Double> = emptyMap(),
     val manualSubstitutions: List<ManualSubstitution> = emptyList(),
+    val customCategories: Map<String, List<CategoryLoad>> = emptyMap(),
 )
 
 data class Diary(
@@ -232,29 +231,83 @@ sealed class DomainResult<out T> {
 }
 
 object WeightMath {
-    const val STEP_KG = 1.25
+    const val CALIBRATION_STEP_KG = 1.25
+    const val PROGRAM_STEP_KG = 2.5
+    const val STEP_KG = CALIBRATION_STEP_KG
+    const val EMPTY_BAR_KG = 20.0
 
-    fun roundDown(kg: Double): Double {
-        val steps = kotlin.math.floor(kg / STEP_KG + 1e-9)
-        return steps * STEP_KG
+    fun roundDown(kg: Double, step: Double = CALIBRATION_STEP_KG): Double {
+        val steps = kg / step
+        val nearest = kotlin.math.round(steps)
+        if (kotlin.math.abs(steps - nearest) < 1e-6) {
+            return nearest * step
+        }
+        return kotlin.math.floor(steps + 1e-9) * step
     }
 
-    fun roundNearest(kg: Double): Double {
-        val steps = kotlin.math.round(kg / STEP_KG)
-        return steps * STEP_KG
+    fun roundNearest(kg: Double, step: Double = CALIBRATION_STEP_KG): Double {
+        val steps = kg / step
+        return kotlin.math.round(steps) * step
     }
 
-    fun isOnStep(kg: Double): Boolean {
-        val rounded = roundNearest(kg)
+    fun roundDownProgram(kg: Double): Double = roundDown(kg, PROGRAM_STEP_KG)
+
+    fun roundNearestProgram(kg: Double): Double = roundNearest(kg, PROGRAM_STEP_KG)
+
+    fun isOnStep(kg: Double, step: Double = CALIBRATION_STEP_KG): Boolean {
+        val rounded = roundNearest(kg, step)
         return kotlin.math.abs(rounded - kg) < 1e-6
     }
+
+    fun isOnProgramStep(kg: Double): Boolean = isOnStep(kg, PROGRAM_STEP_KG)
 }
 
+data class RpeChoice(
+    val rpe: Double,
+    val label: String,
+)
+
 object RpeScale {
+    const val DEFAULT = 10.0
+
     fun isHalfStep(rpe: Double): Boolean {
         val doubled = rpe * 2.0
         return kotlin.math.abs(doubled - kotlin.math.round(doubled)) < 1e-6
     }
 
     fun repsInReserve(rpe: Double): Double = (10.0 - rpe).coerceAtLeast(0.0)
+
+    fun choices(): List<RpeChoice> = RpeJsonSource.choices()
+
+    fun label(rpe: Double): String {
+        return choices().firstOrNull { kotlin.math.abs(it.rpe - rpe) < 1e-6 }?.label
+            ?: formatFallback(rpe)
+    }
+
+    fun display(rpe: Double): String {
+        val number = if (rpe == rpe.toInt().toDouble()) rpe.toInt().toString() else rpe.toString().replace('.', ',')
+        return "$number (${label(rpe)})"
+    }
+
+    private fun formatFallback(rpe: Double): String = "RPE $rpe"
+}
+
+object ProgramRules {
+    val ALLOWED_WEEKS = listOf(4, 6, 8, 12, 16)
+    const val DEFAULT_WEEKS = 4
+    const val DELOAD_EVERY = 4
+    const val MAX_EXERCISES_PER_SESSION = 5
+    const val MAX_PROGRAM_EXERCISES_PER_GROUP = 4
+
+    fun isAllowedWeeks(weeks: Int): Boolean = weeks in ALLOWED_WEEKS
+
+    fun isDeloadWeek(weekNumber: Int): Boolean = weekNumber % DELOAD_EVERY == 0
+
+    fun weekInBlock(weekNumber: Int): Int = ((weekNumber - 1) % DELOAD_EVERY) + 1
+
+    fun warmupMinSets(mode: TrainingMode): Int = when (mode) {
+        TrainingMode.STRENGTH -> 4
+        TrainingMode.VARIATION -> 3
+        TrainingMode.VOLUME, TrainingMode.CORE_SKILL -> 2
+    }
 }

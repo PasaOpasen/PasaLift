@@ -10,15 +10,22 @@ object WeekAssembler {
         if (missing.isNotEmpty()) {
             return DomainResult.Err(missing.joinToString(" "))
         }
-        val weeks = (1..4).map { weekInBlock ->
-            assembleWeek(catalog, profile, blockIndex, weekInBlock).let { result ->
+        val weekCount = profile.programWeeks
+        val weeks = (1..weekCount).map { weekNumber ->
+            assembleWeek(
+                catalog = catalog,
+                profile = profile,
+                blockIndex = blockIndex,
+                weekInBlock = ProgramRules.weekInBlock(weekNumber),
+                weekNumber = weekNumber,
+            ).let { result ->
                 when (result) {
                     is DomainResult.Ok -> result.value
                     is DomainResult.Err -> return result
                 }
             }
         }
-        return DomainResult.Ok(ProgramBlock(blockIndex, weeks), weeks.flatMap { it.messages }.distinct())
+        return DomainResult.Ok(ProgramBlock(blockIndex, weeks, weekCount), weeks.flatMap { it.messages }.distinct())
     }
 
     fun assembleWeek(
@@ -27,6 +34,7 @@ object WeekAssembler {
         blockIndex: Int,
         weekInBlock: Int,
         easierRepeat: Boolean = false,
+        weekNumber: Int = weekInBlock,
     ): DomainResult<TrainingWeek> {
         val missing = ProfileRules.missingForGeneration(profile, catalog)
         if (missing.isNotEmpty()) {
@@ -40,6 +48,7 @@ object WeekAssembler {
         val messages = priorities.messages.toMutableList()
         val sessions = mutableListOf<TrainingSession>()
         var heavyFloorPullPlaced = false
+        val effectiveWeekInBlock = if (easierRepeat) 4 else weekInBlock
 
         slots.forEachIndexed { index, sessionSlots ->
             val planned = mutableListOf<PlannedExercise>()
@@ -60,7 +69,7 @@ object WeekAssembler {
                     profile = profile,
                     exercise = exercise,
                     slot = slot,
-                    weekInBlock = if (easierRepeat) 4 else weekInBlock,
+                    weekInBlock = effectiveWeekInBlock,
                     calibration = calibration && exercise.id in profile.priorityExerciseIds,
                     substitutedFrom = outcome.substitutedFrom,
                 )
@@ -69,7 +78,7 @@ object WeekAssembler {
                     heavyFloorPullPlaced = true
                 }
             }
-            appendCustomAndCore(catalog, profile, planned, weekInBlock)
+            appendCustomAndCore(catalog, profile, planned, effectiveWeekInBlock)
             sessions += TrainingSession(index = index, weekday = weekdays[index], exercises = planned)
         }
 
@@ -79,9 +88,10 @@ object WeekAssembler {
             sessions = sessions,
             messages = messages.distinct(),
             calibrationOnly = calibration,
+            weekNumber = weekNumber,
         )
         week = repair(week, catalog, profile)
-        week = capVolumeAgainstThreeDayBaseline(week, catalog, profile, blockIndex, weekInBlock, easierRepeat)
+        week = capVolumeAgainstThreeDayBaseline(week, catalog, profile, blockIndex, weekInBlock, easierRepeat, weekNumber)
         val report = ConstraintChecker.check(week, catalog)
         if (!report.ok) {
             week = week.copy(messages = (week.messages + report.violations).distinct())
@@ -90,8 +100,13 @@ object WeekAssembler {
     }
 
     fun recheckAfterEdit(week: TrainingWeek, catalog: ExerciseCatalog? = null): TrainingWeek {
-        val report = ConstraintChecker.check(week, catalog)
-        return week.copy(messages = (week.messages + report.violations).distinct())
+        val sorted = week.copy(
+            sessions = week.sessions.map { session ->
+                session.copy(exercises = sortByHeaviness(session.exercises, catalog))
+            },
+        )
+        val report = ConstraintChecker.check(sorted, catalog)
+        return sorted.copy(messages = (sorted.messages + report.violations).distinct())
     }
 
     fun replaceExercise(
@@ -107,8 +122,8 @@ object WeekAssembler {
         if (replacement.pattern != current.pattern) {
             return DomainResult.Err("Замена должна оставаться в том же паттерне.")
         }
-        if (!EquipmentAvailability.isAvailable(replacement, profile)) {
-            return DomainResult.Err("Это упражнение сейчас недоступно.")
+        if (!ExerciseAvailability.isAvailable(replacement, profile)) {
+            return DomainResult.Err("Это упражнение сейчас выключено.")
         }
         val planned = planExercise(
             catalog = catalog,
@@ -161,7 +176,7 @@ object WeekAssembler {
         val exercises = catalog.withProfile(profile).associateBy { it.id }
         val sessions = base.map { it.toMutableList() }.toMutableList()
         val strength = priorities.strengthIds.mapNotNull { exercises[it] }
-        strength.forEachIndexed { priorityIndex, exercise ->
+        strength.forEach { exercise ->
             val heavyIndex = sessions.indexOfFirst { slots -> slots.any { it.pattern == exercise.pattern && it.role == ExerciseRole.HEAVY } }
                 .takeIf { it >= 0 }
                 ?: sessions.indexOfFirst { slots -> slots.any { it.pattern == exercise.pattern } }.takeIf { it >= 0 }
@@ -191,9 +206,6 @@ object WeekAssembler {
                 } else {
                     sessions[safeSecondIndex].add(0, secondSlot)
                 }
-            }
-            if (priorityIndex == 0 && exercise.pattern == MovementPattern.SQUAT) {
-                // keep squat priority on the earliest heavy lower day
             }
         }
         priorities.variationIds.mapNotNull { exercises[it] }.forEach { exercise ->
@@ -260,14 +272,10 @@ object WeekAssembler {
                 heavyVariation = slot.role == ExerciseRole.VARIATION && current.fatigueCost != FatigueCost.LOW,
             )
             TrainingMode.VOLUME -> SetPlanner.volumeSets(current, working, profile.bodyWeightKg, weekInBlock)
-            TrainingMode.CORE_SKILL -> SetPlanner.coreSets(weekInBlock)
+            TrainingMode.CORE_SKILL -> SetPlanner.coreSets(weekInBlock, current, profile.bodyWeightKg)
         }
         val heavyWeight = (sets.firstOrNull { it.kind != SetKind.WARMUP }?.weightKg ?: 0.0) >= 100.0
-        val rest = if (sets.any { it.kind == SetKind.WARMUP } && mode == TrainingMode.STRENGTH) {
-            RestPlanner.forExercise(mode, slot.role, heavyWeight)
-        } else {
-            RestPlanner.forExercise(mode, slot.role, heavyWeight)
-        }
+        val rest = RestPlanner.forExercise(mode, slot.role, heavyWeight)
         return PlannedExercise(
             exerciseId = current.id,
             name = current.name,
@@ -287,13 +295,14 @@ object WeekAssembler {
         planned: MutableList<PlannedExercise>,
         weekInBlock: Int,
     ) {
+        if (planned.size >= ProgramRules.MAX_EXERCISES_PER_SESSION) return
         val extras = catalog.withProfile(profile).filter { exercise ->
             !exercise.mandatory &&
                 !exercise.disabled &&
-                EquipmentAvailability.isAvailable(exercise, profile) &&
                 planned.none { it.exerciseId == exercise.id }
         }
         extras.take(1).forEach { exercise ->
+            if (planned.size >= ProgramRules.MAX_EXERCISES_PER_SESSION) return
             val slot = SessionSlot(
                 pattern = exercise.pattern,
                 role = if (exercise.pattern == MovementPattern.CORE) ExerciseRole.CORE else ExerciseRole.ACCESSORY,
@@ -331,7 +340,8 @@ object WeekAssembler {
             }
         }
         sessions = repairHeavySpacing(sessions)
-        sessions = repairCategoryLimits(sessions, catalog)
+        sessions = repairCategoryLimits(sessions, catalog, profile)
+        sessions = repairProgramGroupLimits(sessions, catalog, profile)
         sessions = sessions.map { session ->
             session.copy(
                 exercises = session.exercises.map { exercise ->
@@ -355,18 +365,24 @@ object WeekAssembler {
                 },
             )
         }
+        sessions = sessions.map { session ->
+            val trimmed = trimSession(session, catalog, profile)
+            trimmed.copy(exercises = sortByHeaviness(trimmed.exercises, catalog, profile))
+        }
         return week.copy(sessions = sessions)
     }
 
     private fun repairCategoryLimits(
         sessions: List<TrainingSession>,
         catalog: ExerciseCatalog,
+        profile: UserProfile,
     ): List<TrainingSession> {
+        val resolved = catalog.withProfile(profile).associateBy { it.id }
         val keptBySession = sessions.map { session ->
             val kept = mutableListOf<PlannedExercise>()
             val overflow = mutableListOf<PlannedExercise>()
             session.exercises.forEach { planned ->
-                val trial = (kept + planned).mapNotNull { catalog.get(it.exerciseId) }
+                val trial = (kept + planned).mapNotNull { resolved[it.exerciseId] }
                 if (CategoryRules.checkSession(trial).isEmpty()) {
                     kept += planned
                 } else {
@@ -380,9 +396,10 @@ object WeekAssembler {
             overflow.forEach { planned ->
                 val target = placed.indices.firstOrNull { index ->
                     index != fromIndex &&
+                        placed[index].size < ProgramRules.MAX_EXERCISES_PER_SESSION &&
                         placed[index].none { it.exerciseId == planned.exerciseId } &&
                         CategoryRules.checkSession(
-                            (placed[index] + planned).mapNotNull { catalog.get(it.exerciseId) },
+                            (placed[index] + planned).mapNotNull { resolved[it.exerciseId] },
                         ).isEmpty()
                 }
                 if (target != null) {
@@ -393,6 +410,86 @@ object WeekAssembler {
         return sessions.mapIndexed { index, session ->
             session.copy(exercises = placed[index])
         }
+    }
+
+    private fun repairProgramGroupLimits(
+        sessions: List<TrainingSession>,
+        catalog: ExerciseCatalog,
+        profile: UserProfile,
+    ): List<TrainingSession> {
+        val resolved = catalog.withProfile(profile).associateBy { it.id }
+        val current = sessions.map { it.exercises.toMutableList() }
+        fun programExercises(): List<Exercise> {
+            return current.flatten().mapNotNull { resolved[it.exerciseId] }.distinctBy { it.id }
+        }
+        while (CategoryRules.checkProgram(programExercises()).isNotEmpty()) {
+            val overloaded = CategoryRules.displayOrder.firstOrNull { category ->
+                programExercises().count { it.countsInGroup(category) } > ProgramRules.MAX_PROGRAM_EXERCISES_PER_GROUP
+            } ?: break
+            val candidates = current.flatMapIndexed { sessionIndex, exercises ->
+                exercises.mapIndexedNotNull { exerciseIndex, planned ->
+                    val source = resolved[planned.exerciseId] ?: return@mapIndexedNotNull null
+                    if (!source.countsInGroup(overloaded)) return@mapIndexedNotNull null
+                    if (planned.role == ExerciseRole.PRIORITY) return@mapIndexedNotNull null
+                    Triple(sessionIndex, exerciseIndex, planned)
+                }
+            }.sortedWith(
+                compareBy<Triple<Int, Int, PlannedExercise>> { (_, _, planned) ->
+                    when (planned.role) {
+                        ExerciseRole.VOLUME, ExerciseRole.ACCESSORY, ExerciseRole.CORE -> 0
+                        ExerciseRole.VARIATION -> 1
+                        else -> 2
+                    }
+                }.thenBy { (_, _, planned) ->
+                    resolved[planned.exerciseId]?.fatigueCost?.ordinal ?: 1
+                },
+            )
+            val drop = candidates.firstOrNull() ?: break
+            current[drop.first].removeAt(drop.second)
+        }
+        return sessions.mapIndexed { index, session -> session.copy(exercises = current[index]) }
+    }
+
+    private fun trimSession(
+        session: TrainingSession,
+        catalog: ExerciseCatalog,
+        profile: UserProfile,
+    ): TrainingSession {
+        if (session.exercises.size <= ProgramRules.MAX_EXERCISES_PER_SESSION) return session
+        val resolved = catalog.withProfile(profile).associateBy { it.id }
+        val kept = session.exercises.sortedWith(
+            compareByDescending<PlannedExercise> { planned ->
+                when (planned.role) {
+                    ExerciseRole.PRIORITY, ExerciseRole.HEAVY -> 3
+                    ExerciseRole.VARIATION -> 2
+                    ExerciseRole.VOLUME -> 1
+                    else -> 0
+                }
+            }.thenByDescending { resolved[it.exerciseId]?.fatigueCost?.ordinal ?: 1 },
+        ).take(ProgramRules.MAX_EXERCISES_PER_SESSION)
+        return session.copy(exercises = kept)
+    }
+
+    private fun sortByHeaviness(
+        exercises: List<PlannedExercise>,
+        catalog: ExerciseCatalog?,
+        profile: UserProfile? = null,
+    ): List<PlannedExercise> {
+        val resolved = when {
+            catalog == null -> emptyMap()
+            profile != null -> catalog.withProfile(profile).associateBy { it.id }
+            else -> catalog.all().associateBy { it.id }
+        }
+        return exercises.sortedWith(
+            compareByDescending<PlannedExercise> { resolved[it.exerciseId]?.fatigueCost?.ordinal ?: FatigueCost.MEDIUM.ordinal }
+                .thenByDescending { planned ->
+                    when (planned.role) {
+                        ExerciseRole.PRIORITY, ExerciseRole.HEAVY -> 2
+                        ExerciseRole.VARIATION -> 1
+                        else -> 0
+                    }
+                },
+        )
     }
 
     private fun repairHeavySpacing(sessions: List<TrainingSession>): List<TrainingSession> {
@@ -437,10 +534,11 @@ object WeekAssembler {
         blockIndex: Int,
         weekInBlock: Int,
         easierRepeat: Boolean,
+        weekNumber: Int,
     ): TrainingWeek {
         if (profile.trainingDaysPerWeek <= 3) return week
         val baselineProfile = profile.copy(trainingDaysPerWeek = 3)
-        val baseline = assembleWeekWithoutCap(catalog, baselineProfile, blockIndex, weekInBlock, easierRepeat)
+        val baseline = assembleWeekWithoutCap(catalog, baselineProfile, blockIndex, weekInBlock, easierRepeat, weekNumber)
         if (week.workingSetCount <= baseline.workingSetCount) return week
         var remainingToRemove = week.workingSetCount - baseline.workingSetCount
         val sessions = week.sessions.map { session ->
@@ -470,6 +568,7 @@ object WeekAssembler {
         blockIndex: Int,
         weekInBlock: Int,
         easierRepeat: Boolean,
+        weekNumber: Int,
     ): TrainingWeek {
         val days = profile.trainingDaysPerWeek
         val priorities = PriorityResolver.resolve(catalog, profile)
@@ -486,7 +585,7 @@ object WeekAssembler {
             TrainingSession(index, weekdays[index], planned)
         }
         return repair(
-            TrainingWeek(blockIndex, weekInBlock, sessions, calibrationOnly = calibration),
+            TrainingWeek(blockIndex, weekInBlock, sessions, calibrationOnly = calibration, weekNumber = weekNumber),
             catalog,
             profile,
         )

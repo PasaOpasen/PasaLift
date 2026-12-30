@@ -1,0 +1,16 @@
+{
+  "allowedWeeks": [4, 6, 8, 12, 16],
+  "defaultWeeks": 4,
+  "deloadEvery": 4,
+  "maxExercisesPerSession": 5,
+  "maxProgramExercisesPerGroup": 4,
+  "calibrationStepKg": 1.25,
+  "programStepKg": 2.5,
+  "emptyBarKg": 20,
+  "warmupMinSets": {
+    "STRENGTH": 4,
+    "VARIATION": 3,
+    "VOLUME": 2,
+    "CORE_SKILL": 2
+  }
+}

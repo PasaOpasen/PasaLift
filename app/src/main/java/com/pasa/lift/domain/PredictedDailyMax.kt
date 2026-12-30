@@ -2,24 +2,29 @@ package com.pasa.lift.domain
 
 object PredictedDailyMax {
     fun estimate(weightKg: Double, reps: Int, rpe: Double): Double? {
-        if (rpe < 6.5 || rpe > 10.0) return null
+        if (rpe < 6.0 || rpe > 10.0) return null
         val fraction = RpeTable.fraction(reps, rpe) ?: return null
         if (weightKg <= 0.0) return null
-        return weightKg / fraction
+        return WeightMath.roundDown(weightKg / fraction)
+    }
+
+    fun estimateFromRecord(weightKg: Double, reps: Int, rpe: Double = RpeScale.DEFAULT): Double? {
+        val roundedWeight = WeightMath.roundDown(weightKg)
+        return estimate(roundedWeight, reps, rpe)
     }
 
     fun workingWeightKg(predictedMaxKg: Double, reps: Int, targetRpe: Double): Double? {
         if (!RpeTable.usableForWorkingWeight(reps, targetRpe)) return null
         val fraction = RpeTable.fraction(reps, targetRpe) ?: return null
         val exact = predictedMaxKg * fraction
-        val roundedDown = WeightMath.roundDown(exact)
-        val nearest = WeightMath.roundNearest(exact)
+        val roundedDown = WeightMath.roundDownProgram(exact)
+        val nearest = WeightMath.roundNearestProgram(exact)
         val chosen = if (isTooLight(predictedMaxKg, reps, targetRpe, roundedDown)) {
             nearest
         } else {
             roundedDown
         }
-        return chosen.coerceAtLeast(WeightMath.STEP_KG)
+        return chosen.coerceAtLeast(WeightMath.PROGRAM_STEP_KG)
     }
 
     fun applySessionUpdate(

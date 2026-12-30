@@ -71,13 +71,13 @@ android {
     }
 }
 
-tasks.register<Copy>("copyExercisesJson") {
-    from(rootProject.file("exercises.json"))
+tasks.register<Copy>("copyCatalogJson") {
+    from(rootProject.file("exercises.json"), rootProject.file("rpe.json"), rootProject.file("program.json"))
     into(layout.projectDirectory.dir("src/main/assets"))
 }
 
 tasks.named("preBuild") {
-    dependsOn("copyExercisesJson")
+    dependsOn("copyCatalogJson")
 }
 
 android.applicationVariants.configureEach {

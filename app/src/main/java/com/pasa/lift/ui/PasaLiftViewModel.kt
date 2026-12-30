@@ -8,21 +8,22 @@ import androidx.lifecycle.viewModelScope
 import com.pasa.lift.data.RoomSnapshotStore
 import com.pasa.lift.domain.AppSnapshot
 import com.pasa.lift.domain.BackupCodec
+import com.pasa.lift.domain.CategoryLoad
 import com.pasa.lift.domain.DomainResult
-import com.pasa.lift.domain.Equipment
 import com.pasa.lift.domain.Exercise
 import com.pasa.lift.domain.FatigueCost
 import com.pasa.lift.domain.LiftEstimate
 import com.pasa.lift.domain.LoggedExercise
-import com.pasa.lift.domain.LoggedSet
 import com.pasa.lift.domain.MovementPattern
 import com.pasa.lift.domain.PasaLiftEngine
 import com.pasa.lift.domain.PredictedDailyMax
 import com.pasa.lift.domain.ProfileRules
+import com.pasa.lift.domain.RpeScale
 import com.pasa.lift.domain.SetKind
 import com.pasa.lift.domain.TrainingMode
 import com.pasa.lift.domain.UserProfile
 import com.pasa.lift.domain.WeightAccounting
+import com.pasa.lift.domain.WeightMath
 import com.pasa.lift.domain.WorkoutLog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -63,15 +64,16 @@ class PasaLiftViewModel(
 
     fun setDays(days: Int) = updateProfile(engine.profile.copy(trainingDaysPerWeek = days))
 
+    fun setProgramWeeks(weeks: Int) {
+        when (val result = ProfileRules.validateProgramWeeks(weeks)) {
+            is DomainResult.Ok -> updateProfile(engine.profile.copy(programWeeks = weeks))
+            is DomainResult.Err -> state = state.copy(message = result.message)
+        }
+    }
+
     fun setBodyWeight(raw: String) {
         val value = raw.replace(',', '.').toDoubleOrNull()
         updateProfile(engine.profile.copy(bodyWeightKg = value))
-    }
-
-    fun toggleEquipment(equipment: Equipment, enabled: Boolean) {
-        val current = engine.profile.availableEquipment ?: Equipment.entries.toSet()
-        val next = if (enabled) current + equipment else current - equipment
-        updateProfile(engine.profile.copy(availableEquipment = next))
     }
 
     fun togglePriority(exerciseId: String) {
@@ -81,7 +83,7 @@ class PasaLiftViewModel(
         } else if (current.size < 3) {
             current += exerciseId
         } else {
-            state = state.copy(message = "Можно выбрать не больше трёх приоритетов.")
+            state = state.copy(message = "Можно выбрать не больше трёх упражнений для развития силы.")
             return
         }
         if (current.isEmpty()) {
@@ -94,24 +96,30 @@ class PasaLiftViewModel(
         }
     }
 
-    fun calibrate(exerciseId: String, weightRaw: String, repsRaw: String, rpeRaw: String) {
+    fun updatePersonalRecord(exerciseId: String, weightRaw: String, repsRaw: String, rpe: Double) {
         val exercise = engine.catalog.withProfile(engine.profile).firstOrNull { it.id == exerciseId } ?: return
         val weight = weightRaw.replace(',', '.').toDoubleOrNull()
         val reps = repsRaw.toIntOrNull()
-        val rpe = rpeRaw.replace(',', '.').toDoubleOrNull()
-        if (weight == null || reps == null || rpe == null) {
-            state = state.copy(message = "Для калибровки нужны вес, повторы и RPE.")
+        if (weight == null || reps == null) {
+            publish()
             return
         }
-        val system = PredictedDailyMax.systemWeightKg(exercise, weight, engine.profile.bodyWeightKg)
+        val rounded = WeightMath.roundDown(weight)
+        val system = PredictedDailyMax.systemWeightKg(exercise, rounded, engine.profile.bodyWeightKg)
         val estimate = system?.let { PredictedDailyMax.estimate(it, reps, rpe) }
         if (estimate == null) {
-            state = state.copy(message = "Калибровка не посчиталась. Нужны повторы 1–10 и RPE от 6.5 до 10.")
+            state = state.copy(message = "Рекорд не посчитался. Нужны повторы 1–10 и RPE от 6 до 10.")
             return
         }
         val estimates = engine.profile.estimates.toMutableMap()
-        estimates[exerciseId] = LiftEstimate(exerciseId, estimate)
-        updateProfile(engine.profile.copy(estimates = estimates))
+        estimates[exerciseId] = LiftEstimate(
+            exerciseId = exerciseId,
+            predictedMaxKg = estimate,
+            recordWeightKg = rounded,
+            recordReps = reps,
+            recordRpe = rpe,
+        )
+        updateProfile(engine.profile.copy(estimates = estimates), silent = true)
     }
 
     fun generateProgram() {
@@ -143,7 +151,6 @@ class PasaLiftViewModel(
             val result = engine.catalog.addCustom(
                 name = name,
                 pattern = pattern,
-                equipment = emptySet(),
                 defaultMode = mode,
                 fatigueCost = FatigueCost.LOW,
                 accounting = accounting,
@@ -161,6 +168,17 @@ class PasaLiftViewModel(
         }
     }
 
+    fun updateCustomCategories(id: String, categories: List<CategoryLoad>) {
+        when (val result = engine.catalog.updateCustomCategories(id, categories)) {
+            is DomainResult.Ok -> {
+                val next = engine.profile.customCategories.toMutableMap()
+                next[id] = result.value.categories
+                updateProfile(engine.profile.copy(customCategories = next), silent = true)
+            }
+            is DomainResult.Err -> state = state.copy(message = result.message)
+        }
+    }
+
     fun deleteCustom(id: String, confirmed: Boolean) {
         when (val result = engine.catalog.deleteCustom(id, confirmed)) {
             is DomainResult.Ok -> persistAndPublish("Упражнение удалено.")
@@ -168,21 +186,33 @@ class PasaLiftViewModel(
         }
     }
 
-    fun replaceExercise(sessionIndex: Int, exerciseIndex: Int, replacementId: String) {
+    fun replaceExercise(weekIndex: Int, sessionIndex: Int, exerciseIndex: Int, replacementId: String) {
+        if (weekIndex != engine.currentWeekIndex) {
+            state = state.copy(message = "Править можно текущую неделю.")
+            return
+        }
         when (val result = engine.replaceExercise(sessionIndex, exerciseIndex, replacementId)) {
             is DomainResult.Ok -> persistAndPublish(result.value.messages.lastOrNull() ?: "Упражнение заменено.")
             is DomainResult.Err -> state = state.copy(message = result.message)
         }
     }
 
-    fun removeSet(sessionIndex: Int, exerciseIndex: Int, setIndex: Int) {
+    fun removeSet(weekIndex: Int, sessionIndex: Int, exerciseIndex: Int, setIndex: Int) {
+        if (weekIndex != engine.currentWeekIndex) {
+            state = state.copy(message = "Править можно текущую неделю.")
+            return
+        }
         when (val result = engine.removeSet(sessionIndex, exerciseIndex, setIndex)) {
             is DomainResult.Ok -> persistAndPublish(result.value.messages.lastOrNull() ?: "Подход убран.")
             is DomainResult.Err -> state = state.copy(message = result.message)
         }
     }
 
-    fun shiftDay(sessionIndex: Int, weekday: Int) {
+    fun shiftDay(weekIndex: Int, sessionIndex: Int, weekday: Int) {
+        if (weekIndex != engine.currentWeekIndex) {
+            state = state.copy(message = "Править можно текущую неделю.")
+            return
+        }
         when (val result = engine.shiftDay(sessionIndex, weekday)) {
             is DomainResult.Ok -> persistAndPublish(result.value.messages.lastOrNull() ?: "День сдвинут.")
             is DomainResult.Err -> state = state.copy(message = result.message)
@@ -195,6 +225,12 @@ class PasaLiftViewModel(
             return
         }
         val session = week.sessions.getOrNull(engine.currentSessionIndex)
+        val unfinished = logged.any { exercise -> exercise.sets.any { !it.completed } } ||
+            logged.any { it.sets.isEmpty() }
+        if (unfinished) {
+            state = state.copy(message = "Отметьте все подходы галочкой, иначе тренировка не засчитывается.")
+            return
+        }
         val strengthTopMissing = logged.any { exercise ->
             val planned = session?.exercises?.firstOrNull { it.exerciseId == exercise.exerciseId }
             planned?.mode == TrainingMode.STRENGTH &&
@@ -236,9 +272,9 @@ class PasaLiftViewModel(
 
     fun currentEngine(): PasaLiftEngine = engine
 
-    private fun updateProfile(profile: UserProfile) {
+    private fun updateProfile(profile: UserProfile, silent: Boolean = false) {
         when (val result = engine.updateProfile(profile)) {
-            is DomainResult.Ok -> persistAndPublish()
+            is DomainResult.Ok -> persistAndPublish(if (silent) null else null)
             is DomainResult.Err -> state = state.copy(message = result.message)
         }
     }

@@ -1,9 +1,9 @@
 package com.pasa.lift.ui
 
 import com.pasa.lift.domain.ExerciseCategory
-import com.pasa.lift.domain.Equipment
 import com.pasa.lift.domain.ExerciseRole
 import com.pasa.lift.domain.FatigueCost
+import com.pasa.lift.domain.InfluenceLevel
 import com.pasa.lift.domain.MovementPattern
 import com.pasa.lift.domain.PlannedSet
 import com.pasa.lift.domain.SetKind
@@ -16,6 +16,8 @@ object Labels {
     fun weekday(index: Int): String = weekdays.getOrElse(index) { "день" }
 
     fun category(category: ExerciseCategory): String = com.pasa.lift.domain.CategoryRules.label(category)
+
+    fun influence(influence: InfluenceLevel): String = com.pasa.lift.domain.CategoryRules.influenceLabel(influence)
 
     fun pattern(pattern: MovementPattern): String = when (pattern) {
         MovementPattern.SQUAT -> "присед"
@@ -32,19 +34,7 @@ object Labels {
         TrainingMode.STRENGTH -> "сила"
         TrainingMode.VARIATION -> "вариация"
         TrainingMode.VOLUME -> "объём"
-        TrainingMode.CORE_SKILL -> "корпус"
-    }
-
-    fun equipment(equipment: Equipment): String = when (equipment) {
-        Equipment.BARBELL -> "штанга"
-        Equipment.TRAP_BAR -> "трэп-гриф"
-        Equipment.T_BAR -> "Т-гриф"
-        Equipment.HACK_MACHINE -> "гакк-тренажёр"
-        Equipment.LEG_PRESS -> "жим ногами"
-        Equipment.PULLUP_BAR -> "турник"
-        Equipment.DIP_BARS -> "брусья"
-        Equipment.LAT_PULLDOWN -> "верхний блок"
-        Equipment.FLOOR_ROW_SPACE -> "место для тяги к поясу с пола"
+        TrainingMode.CORE_SKILL -> "другое"
     }
 
     fun role(role: ExerciseRole): String = when (role) {
@@ -52,7 +42,7 @@ object Labels {
         ExerciseRole.VARIATION -> "вариация"
         ExerciseRole.VOLUME -> "объём"
         ExerciseRole.ACCESSORY -> "дополнительно"
-        ExerciseRole.CORE -> "корпус"
+        ExerciseRole.CORE -> "другое"
         ExerciseRole.PRIORITY -> "приоритет"
     }
 
@@ -65,9 +55,9 @@ object Labels {
     }
 
     fun fatigue(cost: FatigueCost): String = when (cost) {
-        FatigueCost.LOW -> "низкая"
-        FatigueCost.MEDIUM -> "средняя"
-        FatigueCost.HIGH -> "высокая"
+        FatigueCost.LOW -> "простое"
+        FatigueCost.MEDIUM -> "среднее"
+        FatigueCost.HIGH -> "тяжёлое"
     }
 
     fun accounting(accounting: WeightAccounting): String = when (accounting) {

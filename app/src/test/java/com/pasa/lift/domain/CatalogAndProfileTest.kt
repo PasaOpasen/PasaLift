@@ -45,11 +45,11 @@ class CatalogAndProfileTest {
     @Test
     fun customExerciseRejectsEmptyAndDuplicateNames() {
         val catalog = ExerciseCatalog()
-        val empty = catalog.addCustom("  ", MovementPattern.CORE, emptySet(), TrainingMode.CORE_SKILL, FatigueCost.LOW, WeightAccounting.SIMPLE)
+        val empty = catalog.addCustom("  ", MovementPattern.CORE, TrainingMode.CORE_SKILL, FatigueCost.LOW, WeightAccounting.SIMPLE)
         assertIs<DomainResult.Err>(empty)
-        val duplicate = catalog.addCustom("жим лёжа", MovementPattern.PRESS, setOf(Equipment.BARBELL), TrainingMode.VARIATION, FatigueCost.MEDIUM, WeightAccounting.EXTERNAL)
+        val duplicate = catalog.addCustom("жим лёжа", MovementPattern.PRESS, TrainingMode.VARIATION, FatigueCost.MEDIUM, WeightAccounting.EXTERNAL)
         assertIs<DomainResult.Err>(duplicate)
-        val added = catalog.addCustom("планка", MovementPattern.CORE, emptySet(), TrainingMode.CORE_SKILL, FatigueCost.LOW, WeightAccounting.TIME)
+        val added = catalog.addCustom("планка", MovementPattern.CORE, TrainingMode.CORE_SKILL, FatigueCost.LOW, WeightAccounting.TIME)
         assertIs<DomainResult.Ok<Exercise>>(added)
         val unconfirmed = catalog.deleteCustom(added.value.id, confirmed = false)
         assertIs<DomainResult.Err>(unconfirmed)
@@ -64,7 +64,7 @@ class CatalogAndProfileTest {
         assertIs<DomainResult.Ok<UserProfile>>(changed)
         assertEquals(TrainingMode.STRENGTH, catalog.withProfile(changed.value).first { it.id == MandatoryExercises.TRAP_BAR }.currentMode)
 
-        val core = catalog.addCustom("планка", MovementPattern.CORE, emptySet(), TrainingMode.CORE_SKILL, FatigueCost.LOW, WeightAccounting.TIME)
+        val core = catalog.addCustom("планка", MovementPattern.CORE, TrainingMode.CORE_SKILL, FatigueCost.LOW, WeightAccounting.TIME)
         assertIs<DomainResult.Ok<Exercise>>(core)
         val priority = ProfileRules.setPriorities(catalog, UserProfile(), listOf(core.value.id))
         assertIs<DomainResult.Err>(priority)
@@ -80,11 +80,46 @@ class CatalogAndProfileTest {
     }
 
     @Test
-    fun unmarkedEquipmentMeansFullMandatorySet() {
+    fun disabledExerciseIsUnavailable() {
         val profile = UserProfile()
         val bench = ExerciseCatalog().require(MandatoryExercises.BENCH)
-        assertTrue(EquipmentAvailability.isAvailable(bench, profile))
-        val withoutBar = profile.copy(availableEquipment = setOf(Equipment.PULLUP_BAR))
-        assertFalse(EquipmentAvailability.isAvailable(bench, withoutBar))
+        assertTrue(ExerciseAvailability.isAvailable(bench, profile))
+        val disabled = profile.copy(disabledExerciseIds = setOf(MandatoryExercises.BENCH))
+        assertFalse(ExerciseAvailability.isAvailable(bench, disabled))
+    }
+
+    @Test
+    fun strengthPrioritiesMustComeFromDifferentGroups() {
+        val catalog = ExerciseCatalog()
+        val sameGroup = ProfileRules.setPriorities(
+            catalog,
+            UserProfile(),
+            listOf(MandatoryExercises.SQUAT_LOW_BAR, MandatoryExercises.SQUAT_HIGH_BAR),
+        )
+        assertIs<DomainResult.Err>(sameGroup)
+        val different = ProfileRules.setPriorities(
+            catalog,
+            UserProfile(),
+            listOf(MandatoryExercises.SQUAT_LOW_BAR, MandatoryExercises.BENCH, MandatoryExercises.DEADLIFT_CONVENTIONAL),
+        )
+        assertIs<DomainResult.Ok<UserProfile>>(different)
+    }
+
+    @Test
+    fun customCategoriesCanBeEdited() {
+        val catalog = ExerciseCatalog()
+        val added = catalog.addCustom("планка", MovementPattern.CORE, TrainingMode.CORE_SKILL, FatigueCost.LOW, WeightAccounting.TIME)
+        assertIs<DomainResult.Ok<Exercise>>(added)
+        val updated = catalog.updateCustomCategories(
+            added.value.id,
+            listOf(CategoryLoad(ExerciseCategory.OTHER, InfluenceLevel.MEDIUM)),
+        )
+        assertIs<DomainResult.Ok<Exercise>>(updated)
+        assertEquals(InfluenceLevel.MEDIUM, updated.value.influenceIn(ExerciseCategory.OTHER))
+        val mandatory = catalog.updateCustomCategories(
+            MandatoryExercises.BENCH,
+            listOf(CategoryLoad(ExerciseCategory.PRESS, InfluenceLevel.LOW)),
+        )
+        assertIs<DomainResult.Err>(mandatory)
     }
 }

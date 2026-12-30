@@ -19,6 +19,7 @@ class ExerciseCatalog(
             exercise.copy(
                 currentMode = profile.modeOverrides[exercise.id] ?: exercise.defaultMode,
                 disabled = exercise.id in profile.disabledExerciseIds,
+                categories = profile.customCategories[exercise.id] ?: exercise.categories,
             )
         }
     }
@@ -26,10 +27,10 @@ class ExerciseCatalog(
     fun addCustom(
         name: String,
         pattern: MovementPattern,
-        equipment: Set<Equipment>,
         defaultMode: TrainingMode,
         fatigueCost: FatigueCost,
         accounting: WeightAccounting,
+        categories: List<CategoryLoad> = CategoryRules.defaultLoads(pattern, fatigueCost),
     ): DomainResult<Exercise> {
         val trimmed = name.trim()
         if (trimmed.isEmpty()) {
@@ -45,13 +46,12 @@ class ExerciseCatalog(
             id = "custom_${trimmed.lowercase().replace(Regex("[^a-zа-я0-9]+"), "_")}_${exercises.size}",
             name = trimmed,
             pattern = pattern,
-            equipment = equipment,
             defaultMode = defaultMode,
             currentMode = defaultMode,
             fatigueCost = fatigueCost,
             accounting = accounting,
             mandatory = false,
-            categories = CategoryRules.defaultLoads(pattern, fatigueCost),
+            categories = categories.ifEmpty { CategoryRules.defaultLoads(pattern, fatigueCost) },
         )
         exercises[exercise.id] = exercise
         return DomainResult.Ok(exercise)
@@ -70,6 +70,20 @@ class ExerciseCatalog(
             return DomainResult.Err("Упражнение с таким именем уже есть.")
         }
         val updated = current.copy(name = trimmed)
+        exercises[id] = updated
+        return DomainResult.Ok(updated)
+    }
+
+    fun updateCustomCategories(id: String, categories: List<CategoryLoad>): DomainResult<Exercise> {
+        val current = exercises[id] ?: return DomainResult.Err("Упражнение не найдено.")
+        if (current.mandatory) {
+            return DomainResult.Err("Группы обязательного упражнения задаются в каталоге и здесь не меняются.")
+        }
+        if (categories.isEmpty()) {
+            return DomainResult.Err("У упражнения должна быть хотя бы одна группа.")
+        }
+        val unique = categories.distinctBy { it.category }
+        val updated = current.copy(categories = unique)
         exercises[id] = updated
         return DomainResult.Ok(updated)
     }
@@ -155,16 +169,45 @@ object ExerciseJsonSource {
     }
 }
 
-object EquipmentAvailability {
-    val fullMandatory: Set<Equipment> = Equipment.entries.toSet()
+object RpeJsonSource {
+    @Volatile
+    var text: String? = null
 
-    fun resolved(profile: UserProfile): Set<Equipment> {
-        return profile.availableEquipment ?: fullMandatory
+    fun choices(): List<RpeChoice> {
+        val payload = text
+        return if (payload.isNullOrBlank()) {
+            runCatching { RpeJson.loadDefault() }.getOrElse { defaultChoices() }
+        } else {
+            parseChoices(payload)
+        }
     }
 
+    private fun parseChoices(payload: String): List<RpeChoice> {
+        val root = JsonParser(payload).parseObject()
+        val items = root["values"] as? List<*> ?: return defaultChoices()
+        return items.mapNotNull { raw ->
+            val obj = raw as? Map<*, *> ?: return@mapNotNull null
+            val rpe = (obj["rpe"] as? Number)?.toDouble() ?: return@mapNotNull null
+            val label = obj["label"]?.toString() ?: return@mapNotNull null
+            RpeChoice(rpe, label)
+        }.ifEmpty { defaultChoices() }
+    }
+
+    private fun defaultChoices() = listOf(
+        RpeChoice(10.0, "отказ, запаса нет"),
+        RpeChoice(9.5, "запаса нет, вес можно чуть увеличить"),
+        RpeChoice(9.0, "одно повторение в запасе"),
+        RpeChoice(8.5, "около полутора повторений в запасе"),
+        RpeChoice(8.0, "два повторения в запасе"),
+        RpeChoice(7.5, "около двух с половиной повторений в запасе"),
+        RpeChoice(7.0, "три повторения в запасе"),
+        RpeChoice(6.5, "около трёх с половиной повторений в запасе"),
+        RpeChoice(6.0, "четыре повторения в запасе"),
+    )
+}
+
+object ExerciseAvailability {
     fun isAvailable(exercise: Exercise, profile: UserProfile): Boolean {
-        if (exercise.disabled || exercise.id in profile.disabledExerciseIds) return false
-        val available = resolved(profile)
-        return exercise.equipment.all { it in available }
+        return !exercise.disabled && exercise.id !in profile.disabledExerciseIds
     }
 }

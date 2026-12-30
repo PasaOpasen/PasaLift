@@ -70,14 +70,14 @@ object SessionSetAdjuster {
     ): List<LoggedSet> {
         val delta = actualRpe - targetRpe
         val step = when {
-            delta >= 1.0 -> -2.5
-            delta <= -1.0 -> WeightMath.STEP_KG
+            delta >= 1.0 -> -WeightMath.PROGRAM_STEP_KG
+            delta <= -1.0 -> WeightMath.PROGRAM_STEP_KG
             else -> 0.0
         }
         if (step == 0.0) return following
         return following.map { set ->
             val current = set.addedWeightKg ?: set.weightKg ?: return@map set
-            val next = WeightMath.roundNearest((current + step).coerceAtLeast(0.0))
+            val next = WeightMath.roundDownProgram((current + step).coerceAtLeast(0.0))
             if (set.addedWeightKg != null) set.copy(addedWeightKg = next) else set.copy(weightKg = next)
         }
     }
@@ -91,7 +91,7 @@ object SessionSetAdjuster {
         return when (exercise.accounting) {
             WeightAccounting.BODYWEIGHT_PLUS_LOAD -> {
                 val body = bodyWeightKg ?: return systemWeight to 0.0
-                body to WeightMath.roundDown((systemWeight - body).coerceAtLeast(0.0))
+                body to WeightMath.roundDownProgram((systemWeight - body).coerceAtLeast(0.0))
             }
             WeightAccounting.BODYWEIGHT_ONLY -> (bodyWeightKg ?: systemWeight) to 0.0
             else -> systemWeight to null

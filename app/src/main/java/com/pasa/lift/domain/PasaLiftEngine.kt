@@ -103,7 +103,7 @@ class PasaLiftEngine(
     fun recordWorkout(workout: WorkoutLog): RecoveryState {
         val recovered = DiaryRecovery.recordWorkout(
             catalog = catalog,
-            state = RecoveryState(profile, diary, program, currentSessionIndex, easierNextWeek),
+            state = RecoveryState(profile, diary, program, currentSessionIndex, easierNextWeek, currentWeekIndex = currentWeekIndex),
             workout = workout,
         )
         applyRecovery(recovered)
@@ -113,7 +113,7 @@ class PasaLiftEngine(
     fun missCurrentSession(): RecoveryState {
         val recovered = DiaryRecovery.recordWorkout(
             catalog = catalog,
-            state = RecoveryState(profile, diary, program, currentSessionIndex, easierNextWeek),
+            state = RecoveryState(profile, diary, program, currentSessionIndex, easierNextWeek, currentWeekIndex = currentWeekIndex),
             workout = WorkoutLog(
                 id = "miss_${System.currentTimeMillis()}",
                 weekIndex = currentWeekIndex,
@@ -131,6 +131,7 @@ class PasaLiftEngine(
         diary = recovered.diary
         program = recovered.program
         currentSessionIndex = recovered.currentSessionIndex
+        currentWeekIndex = recovered.currentWeekIndex
         easierNextWeek = recovered.easierNextWeek
         val week = currentWeek()
         if (week != null && currentSessionIndex >= week.sessions.size) {

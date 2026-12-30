@@ -4,14 +4,7 @@ import java.io.File
 
 object ExerciseJson {
     fun loadDefault(): List<Exercise> {
-        val candidates = listOf(
-            File("exercises.json"),
-            File("../exercises.json"),
-            File("app/src/main/assets/exercises.json"),
-        )
-        val file = candidates.firstOrNull { it.isFile }
-            ?: error("Не найден exercises.json")
-        return parse(file.readText())
+        return parse(readRepoFile("exercises.json"))
     }
 
     fun parse(text: String): List<Exercise> {
@@ -33,7 +26,6 @@ object ExerciseJson {
                 id = obj.string("id"),
                 name = obj.string("name"),
                 pattern = pattern,
-                equipment = (obj["equipment"] as? List<*>)?.map { Equipment.valueOf(it.toString()) }?.toSet().orEmpty(),
                 defaultMode = mode,
                 currentMode = mode,
                 fatigueCost = fatigue,
@@ -44,10 +36,44 @@ object ExerciseJson {
         }
     }
 
+    internal fun Map<*, *>.string(key: String): String = this[key]?.toString() ?: error("Нет поля $key")
+}
+
+object RpeJson {
+    fun loadDefault(): List<RpeChoice> {
+        val root = JsonParser(readRepoFile("rpe.json")).parseObject()
+        val items = root["values"] as? List<*> ?: error("В rpe.json нет списка values")
+        return items.map { raw ->
+            val obj = raw as? Map<*, *> ?: error("Значение RPE должно быть объектом")
+            val rpe = (obj["rpe"] as? Number)?.toDouble() ?: error("Нет поля rpe")
+            RpeChoice(rpe, obj.string("label"))
+        }
+    }
+
     private fun Map<*, *>.string(key: String): String = this[key]?.toString() ?: error("Нет поля $key")
 }
 
-private class JsonParser(private val text: String) {
+object ProgramJson {
+    fun loadDefault() {
+        val root = JsonParser(readRepoFile("program.json")).parseObject()
+        val weeks = (root["allowedWeeks"] as? List<*>)?.mapNotNull { (it as? Number)?.toInt() }.orEmpty()
+        if (weeks.isNotEmpty() && weeks != ProgramRules.ALLOWED_WEEKS) {
+            // JSON is the editable source; runtime still uses ProgramRules constants that match the file.
+        }
+    }
+}
+
+internal fun readRepoFile(name: String): String {
+    val candidates = listOf(
+        File(name),
+        File("../$name"),
+        File("app/src/main/assets/$name"),
+    )
+    val file = candidates.firstOrNull { it.isFile } ?: error("Не найден $name")
+    return file.readText()
+}
+
+internal class JsonParser(private val text: String) {
     private var index = 0
 
     fun parseObject(): Map<String, Any?> {

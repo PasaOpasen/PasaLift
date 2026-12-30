@@ -1,6 +1,5 @@
 package com.pasa.lift.ui
 
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -12,9 +11,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -24,10 +25,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import com.pasa.lift.domain.ExerciseCategory
 import com.pasa.lift.domain.LoggedExercise
 import com.pasa.lift.domain.LoggedSet
 import com.pasa.lift.domain.PlannedExercise
+import com.pasa.lift.domain.RpeScale
 import com.pasa.lift.domain.SessionSetAdjuster
 import com.pasa.lift.domain.SetKind
 
@@ -35,8 +36,9 @@ private data class SetDraft(
     val kind: SetKind,
     val weightText: String,
     val repsText: String,
-    val rpeText: String,
+    val rpe: Double?,
     val usesAddedLoad: Boolean,
+    val completed: Boolean = false,
 )
 
 @Composable
@@ -53,7 +55,7 @@ fun DiaryScreen(viewModel: PasaLiftViewModel, modifier: Modifier = Modifier) {
                     kind = planned.kind,
                     weightText = (planned.addedWeightKg ?: planned.weightKg)?.let(Labels::formatKg).orEmpty(),
                     repsText = planned.reps?.toString().orEmpty(),
-                    rpeText = "",
+                    rpe = if (planned.kind == SetKind.WARMUP) null else planned.targetRpe,
                     usesAddedLoad = planned.addedWeightKg != null,
                 )
             }
@@ -62,7 +64,8 @@ fun DiaryScreen(viewModel: PasaLiftViewModel, modifier: Modifier = Modifier) {
     var extraName by remember { mutableStateOf("") }
     var extraWeight by remember { mutableStateOf("") }
     var extraReps by remember { mutableStateOf("") }
-    var extraRpe by remember { mutableStateOf("") }
+    var extraRpe by remember { mutableStateOf(RpeScale.DEFAULT) }
+    var extraSets by remember { mutableStateOf(listOf<SetDraft>()) }
 
     Column(
         modifier = modifier
@@ -76,56 +79,71 @@ fun DiaryScreen(viewModel: PasaLiftViewModel, modifier: Modifier = Modifier) {
             Text("Нет текущей тренировки. Соберите программу на экране профиля.")
         } else {
             Text("Текущий день: ${Labels.weekday(session.weekday)}")
-            groupedExercises(session.exercises, state.exercises).forEach { (category, items) ->
-                Text(Labels.category(category), style = MaterialTheme.typography.titleMedium)
-                items.forEach { exercise ->
-                    val catalogExercise = state.exercises.firstOrNull { it.id == exercise.exerciseId }
-                    Text(exercise.name, style = MaterialTheme.typography.titleSmall)
-                    val sets = drafts[exercise.exerciseId].orEmpty()
-                    sets.forEachIndexed { index, draft ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(Labels.setKind(draft.kind), modifier = Modifier.width(88.dp))
-                            CompactField(
-                                value = draft.weightText,
-                                label = "кг",
-                                onValueChange = { value ->
-                                    drafts = updateDraft(drafts, exercise, index) { it.copy(weightText = filterDecimal(value, 2)) }
-                                    drafts = maybeRecalculate(drafts, exercise, index, catalogExercise, state.snapshot.profile.bodyWeightKg)
-                                },
-                            )
-                            CompactField(
-                                value = draft.repsText,
-                                label = "повт.",
-                                onValueChange = { value ->
-                                    drafts = updateDraft(drafts, exercise, index) { it.copy(repsText = value.filter { char -> char.isDigit() }) }
-                                    drafts = maybeRecalculate(drafts, exercise, index, catalogExercise, state.snapshot.profile.bodyWeightKg)
-                                },
-                            )
-                            if (draft.kind != SetKind.WARMUP) {
-                                CompactField(
-                                    value = draft.rpeText,
-                                    label = if (draft.kind == SetKind.TOP) "RPE" else "RPE?",
-                                    onValueChange = { value ->
-                                        drafts = updateDraft(drafts, exercise, index) { it.copy(rpeText = filterDecimal(value, 1)) }
-                                        drafts = maybeRecalculate(drafts, exercise, index, catalogExercise, state.snapshot.profile.bodyWeightKg)
-                                    },
-                                )
+            session.exercises.forEach { exercise ->
+                val catalogExercise = state.exercises.firstOrNull { it.id == exercise.exerciseId }
+                Text(exercise.name, style = MaterialTheme.typography.titleSmall)
+                catalogExercise?.let { Text(com.pasa.lift.domain.CategoryRules.describe(it)) }
+                val sets = drafts[exercise.exerciseId].orEmpty()
+                sets.forEachIndexed { index, draft ->
+                    DiarySetRow(
+                        draft = draft,
+                        onChange = { next ->
+                            if (draft.completed) return@DiarySetRow
+                            drafts = updateDraft(drafts, exercise.exerciseId, index) { next }
+                            drafts = maybeRecalculate(drafts, exercise, index, catalogExercise, state.snapshot.profile.bodyWeightKg)
+                        },
+                        onToggle = { checked ->
+                            drafts = updateDraft(drafts, exercise.exerciseId, index) { it.copy(completed = checked) }
+                        },
+                        onDelete = {
+                            if (!draft.completed) {
+                                drafts = drafts + (exercise.exerciseId to sets.filterIndexed { setIndex, _ -> setIndex != index })
                             }
-                        }
-                    }
+                        },
+                    )
                 }
+                TextButton(onClick = {
+                    val last = sets.lastOrNull()
+                    val added = SetDraft(
+                        kind = SetKind.WORKING,
+                        weightText = last?.weightText.orEmpty(),
+                        repsText = last?.repsText.orEmpty(),
+                        rpe = last?.rpe,
+                        usesAddedLoad = last?.usesAddedLoad ?: false,
+                    )
+                    drafts = drafts + (exercise.exerciseId to (sets + added))
+                }) { Text("Добавить подход") }
             }
             Text("Работа вне плана")
             OutlinedTextField(extraName, { extraName = it }, label = { Text("Имя упражнения из каталога") }, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(extraWeight, { extraWeight = it }, label = { Text("Вес, кг") }, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(extraReps, { extraReps = it }, label = { Text("Повторы") }, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(extraRpe, { extraRpe = filterDecimal(it, 1) }, label = { Text("RPE") }, modifier = Modifier.fillMaxWidth())
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                CompactField(extraWeight, "кг") { extraWeight = filterDecimal(it, 2) }
+                CompactField(extraReps, "повт.") { extraReps = it.filter { char -> char.isDigit() } }
+                RpeDropdown(selected = extraRpe, onSelect = { extraRpe = it ?: RpeScale.DEFAULT })
+            }
+            Button(onClick = {
+                extraSets = extraSets + SetDraft(
+                    kind = SetKind.TOP,
+                    weightText = extraWeight,
+                    repsText = extraReps,
+                    rpe = extraRpe,
+                    usesAddedLoad = false,
+                )
+            }) { Text("Добавить подход вне плана") }
+            extraSets.forEachIndexed { index, draft ->
+                DiarySetRow(
+                    draft = draft,
+                    onChange = { next ->
+                        if (!draft.completed) extraSets = extraSets.toMutableList().also { it[index] = next }
+                    },
+                    onToggle = { checked ->
+                        extraSets = extraSets.toMutableList().also { it[index] = draft.copy(completed = checked) }
+                    },
+                    onDelete = {
+                        if (!draft.completed) extraSets = extraSets.filterIndexed { setIndex, _ -> setIndex != index }
+                    },
+                )
+            }
             OutlinedTextField(note, { note = it }, label = { Text("Заметка") }, modifier = Modifier.fillMaxWidth())
             Button(
                 onClick = {
@@ -133,19 +151,8 @@ fun DiaryScreen(viewModel: PasaLiftViewModel, modifier: Modifier = Modifier) {
                         LoggedExercise(exercise.exerciseId, drafts[exercise.exerciseId].orEmpty().map { it.toLoggedSet() })
                     }.toMutableList()
                     val extra = state.exercises.firstOrNull { it.name.equals(extraName.trim(), ignoreCase = true) }
-                    if (extra != null) {
-                        logged += LoggedExercise(
-                            extra.id,
-                            listOf(
-                                LoggedSet(
-                                    kind = SetKind.TOP,
-                                    weightKg = extraWeight.replace(',', '.').toDoubleOrNull(),
-                                    reps = extraReps.toIntOrNull(),
-                                    rpe = extraRpe.replace(',', '.').toDoubleOrNull(),
-                                ),
-                            ),
-                            planned = false,
-                        )
+                    if (extra != null && extraSets.isNotEmpty()) {
+                        logged += LoggedExercise(extra.id, extraSets.map { it.toLoggedSet() }, planned = false)
                     }
                     viewModel.completeWorkout(note, logged)
                 },
@@ -167,27 +174,78 @@ fun DiaryScreen(viewModel: PasaLiftViewModel, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun CompactField(value: String, label: String, onValueChange: (String) -> Unit) {
+private fun DiarySetRow(
+    draft: SetDraft,
+    onChange: (SetDraft) -> Unit,
+    onToggle: (Boolean) -> Unit,
+    onDelete: () -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Checkbox(checked = draft.completed, onCheckedChange = onToggle)
+            Text(Labels.setKind(draft.kind), modifier = Modifier.width(72.dp))
+            CompactField(
+                value = draft.weightText,
+                label = "кг",
+                enabled = !draft.completed,
+                onValueChange = { onChange(draft.copy(weightText = filterDecimal(it, 2))) },
+            )
+            CompactField(
+                value = draft.repsText,
+                label = "повт.",
+                enabled = !draft.completed,
+                onValueChange = { onChange(draft.copy(repsText = it.filter { char -> char.isDigit() })) },
+            )
+            if (!draft.completed) {
+                TextButton(onClick = onDelete) { Text("Удалить") }
+            }
+        }
+        if (draft.kind != SetKind.WARMUP) {
+            if (draft.completed) {
+                Text(draft.rpe?.let { "RPE ${Labels.formatRpe(it)}" } ?: "RPE не указан")
+            } else {
+                RpeDropdown(
+                    selected = draft.rpe,
+                    onSelect = { onChange(draft.copy(rpe = it)) },
+                    allowClear = draft.kind != SetKind.TOP && draft.kind != SetKind.CALIBRATION,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CompactField(
+    value: String,
+    label: String,
+    enabled: Boolean = true,
+    onValueChange: (String) -> Unit,
+) {
     OutlinedTextField(
         value = value,
         onValueChange = onValueChange,
         label = { Text(label) },
-        modifier = Modifier.width(96.dp),
+        modifier = Modifier.width(88.dp),
         singleLine = true,
+        enabled = enabled,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
     )
 }
 
 private fun updateDraft(
     drafts: Map<String, List<SetDraft>>,
-    exercise: PlannedExercise,
+    exerciseId: String,
     index: Int,
     transform: (SetDraft) -> SetDraft,
 ): Map<String, List<SetDraft>> {
-    val sets = drafts[exercise.exerciseId].orEmpty().toMutableList()
+    val sets = drafts[exerciseId].orEmpty().toMutableList()
     if (index !in sets.indices) return drafts
     sets[index] = transform(sets[index])
-    return drafts + (exercise.exerciseId to sets)
+    return drafts + (exerciseId to sets)
 }
 
 private fun maybeRecalculate(
@@ -247,7 +305,7 @@ private fun recalculate(
     val draftsNow = drafts[exercise.exerciseId].orEmpty()
     val next = adjusted.mapIndexed { index, set ->
         val previous = draftsNow.getOrNull(index) ?: return drafts
-        if (index == adjusted.indexOfFirst { it.kind == SetKind.TOP || it.kind == SetKind.CALIBRATION } || previous.kind == SetKind.WARMUP) {
+        if (previous.completed || index == adjusted.indexOfFirst { it.kind == SetKind.TOP || it.kind == SetKind.CALIBRATION } || previous.kind == SetKind.WARMUP) {
             previous
         } else {
             previous.copy(
@@ -266,19 +324,7 @@ private fun SetDraft.toLoggedSet(): LoggedSet {
         weightKg = if (usesAddedLoad) null else number,
         addedWeightKg = if (usesAddedLoad) number else null,
         reps = repsText.toIntOrNull(),
-        rpe = parseDecimal(rpeText) ?: rpeText.replace(',', '.').trimEnd('.').toDoubleOrNull(),
+        rpe = rpe,
+        completed = completed,
     )
-}
-
-private fun groupedExercises(
-    planned: List<PlannedExercise>,
-    catalog: List<com.pasa.lift.domain.Exercise>,
-): List<Pair<ExerciseCategory, List<PlannedExercise>>> {
-    return com.pasa.lift.domain.CategoryRules.displayOrder.mapNotNull { category ->
-        val items = planned.filter { exercise ->
-            val source = catalog.firstOrNull { it.id == exercise.exerciseId }
-            (source?.primaryCategory() ?: com.pasa.lift.domain.CategoryRules.defaultCategory(exercise.pattern)) == category
-        }
-        if (items.isEmpty()) null else category to items
-    }
 }

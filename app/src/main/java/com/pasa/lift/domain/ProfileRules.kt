@@ -9,6 +9,14 @@ object ProfileRules {
         }
     }
 
+    fun validateProgramWeeks(weeks: Int): DomainResult<Int> {
+        return if (ProgramRules.isAllowedWeeks(weeks)) {
+            DomainResult.Ok(weeks)
+        } else {
+            DomainResult.Err("Длина программы должна быть 4, 6, 8, 12 или 16 недель.")
+        }
+    }
+
     fun changeMode(
         catalog: ExerciseCatalog,
         profile: UserProfile,
@@ -22,7 +30,7 @@ object ProfileRules {
         val overrides = profile.modeOverrides.toMutableMap()
         overrides[exerciseId] = mode
         var next = profile.copy(modeOverrides = overrides)
-        if (exerciseId in next.priorityExerciseIds && mode != TrainingMode.STRENGTH && mode != TrainingMode.VARIATION) {
+        if (exerciseId in next.priorityExerciseIds && mode == TrainingMode.CORE_SKILL) {
             next = next.copy(priorityExerciseIds = next.priorityExerciseIds.filterNot { it == exerciseId })
         }
         return DomainResult.Ok(next)
@@ -56,23 +64,29 @@ object ProfileRules {
         priorityIds: List<String>,
     ): DomainResult<UserProfile> {
         if (priorityIds.size !in 1..3) {
-            return DomainResult.Err("Нужно выбрать 1, 2 или 3 приоритетных упражнения.")
+            return DomainResult.Err("Нужно выбрать 1, 2 или 3 упражнения для развития силы.")
         }
         if (priorityIds.distinct().size != priorityIds.size) {
             return DomainResult.Err("Приоритетные упражнения не должны повторяться.")
         }
         val resolved = catalog.withProfile(profile).associateBy { it.id }
+        val selected = mutableListOf<Exercise>()
         for (id in priorityIds) {
             val exercise = resolved[id] ?: return DomainResult.Err("Упражнение не найдено.")
             if (exercise.disabled) {
                 return DomainResult.Err("Выключенное упражнение нельзя сделать приоритетом.")
             }
-            if (exercise.currentMode != TrainingMode.STRENGTH && exercise.currentMode != TrainingMode.VARIATION) {
-                return DomainResult.Err("Приоритетом можно сделать только упражнение в режиме силы или вариации.")
+            if (exercise.currentMode == TrainingMode.CORE_SKILL) {
+                return DomainResult.Err("Упражнение в режиме «другое» нельзя сделать приоритетом силы.")
             }
             if (exercise.pattern == MovementPattern.CORE) {
                 return DomainResult.Err("Упражнение корпуса нельзя сделать приоритетом силы.")
             }
+            selected += exercise
+        }
+        val groupErrors = CategoryRules.checkStrengthPriorities(selected)
+        if (groupErrors.isNotEmpty()) {
+            return DomainResult.Err(groupErrors.first())
         }
         return DomainResult.Ok(profile.copy(priorityExerciseIds = priorityIds))
     }
@@ -82,6 +96,9 @@ object ProfileRules {
         if (profile.trainingDaysPerWeek !in 2..6) {
             missing += "Нужно указать число тренировочных дней от 2 до 6."
         }
+        if (!ProgramRules.isAllowedWeeks(profile.programWeeks)) {
+            missing += "Нужно выбрать длину программы: 4, 6, 8, 12 или 16 недель."
+        }
         val usesBodyweight = catalog.withProfile(profile).any {
             !it.disabled && it.accounting == WeightAccounting.BODYWEIGHT_PLUS_LOAD
         }
@@ -89,7 +106,7 @@ object ProfileRules {
             missing += "Нужен текущий вес тела для подтягиваний и брусьев."
         }
         if (profile.priorityExerciseIds.isEmpty()) {
-            missing += "Нужно выбрать хотя бы одно приоритетное упражнение."
+            missing += "Нужно выбрать хотя бы одно упражнение для развития силы."
         }
         return missing
     }
@@ -113,28 +130,24 @@ object PriorityResolver {
         val messages = mutableListOf<String>()
         val strength = mutableListOf<String>()
         val variation = mutableListOf<String>()
-        val usedPatterns = mutableSetOf<MovementPattern>()
+        val usedGroups = mutableSetOf<ExerciseCategory>()
+        val usedHighGroups = mutableSetOf<ExerciseCategory>()
 
         val selected = profile.priorityExerciseIds.mapNotNull { exercises[it] }
             .filter { !it.disabled }
 
-        if (selected.size == 3 && selected.map { it.pattern }.distinct().size == 1) {
-            val kept = selected.first()
-            strength += kept.id
-            selected.drop(1).forEach { extra ->
-                variation += extra.id
-                messages += "Три приоритета из одного паттерна: ${extra.name} переведён в вариацию, основным остаётся ${kept.name}."
-            }
-            return ResolvedPriorities(strength, variation, messages)
-        }
-
         selected.forEach { exercise ->
-            if (selected.size >= 2 && exercise.pattern in usedPatterns) {
+            val group = exercise.primaryCategory()
+            val highGroups = exercise.categories.filter { it.influence == InfluenceLevel.HIGH }.map { it.category }
+            val sameGroup = group in usedGroups
+            val secondHigh = highGroups.any { it in usedHighGroups }
+            if (sameGroup || secondHigh) {
                 variation += exercise.id
-                messages += "${exercise.name} оставлен тяжёлой вариацией: второй отказный приоритет того же паттерна не ставится."
+                messages += "${exercise.name} оставлен вариацией: для силы в одной группе берётся одно упражнение."
             } else {
                 strength += exercise.id
-                usedPatterns += exercise.pattern
+                usedGroups += group
+                usedHighGroups += highGroups
             }
         }
         return ResolvedPriorities(strength, variation, messages)

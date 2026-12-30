@@ -86,7 +86,7 @@ class WeekAssemblyTest {
     }
 
     @Test
-    fun threePrioritiesOfSamePatternBecomeVariations() {
+    fun sameGroupPrioritiesBecomeVariations() {
         val resolved = PriorityResolver.resolve(
             ExerciseCatalog(),
             readyProfile(
@@ -103,9 +103,13 @@ class WeekAssemblyTest {
     }
 
     @Test
-    fun missingEquipmentDoesNotInsertForeignPattern() {
+    fun disabledPullupDoesNotInsertForeignPattern() {
         val profile = readyProfile().copy(
-            availableEquipment = Equipment.entries.toSet() - Equipment.PULLUP_BAR,
+            disabledExerciseIds = setOf(
+                MandatoryExercises.PULLUP_PRONATED,
+                MandatoryExercises.PULLUP_SUPINATED,
+                MandatoryExercises.PULLUP_NEUTRAL,
+            ),
         )
         val result = WeekAssembler.assembleWeek(ExerciseCatalog(), profile, 1, 1)
         assertIs<DomainResult.Ok<TrainingWeek>>(result)
@@ -114,6 +118,27 @@ class WeekAssemblyTest {
         }
         assertTrue(pullups.isEmpty())
         assertTrue(result.value.sessions.flatMap { it.exercises }.any { it.exerciseId == MandatoryExercises.LAT_PULLDOWN })
+    }
+
+    @Test
+    fun programIsBuiltForAllowedWeekCounts() {
+        ProgramRules.ALLOWED_WEEKS.forEach { weeks ->
+            val result = WeekAssembler.assembleBlock(ExerciseCatalog(), readyProfile().copy(programWeeks = weeks))
+            assertIs<DomainResult.Ok<ProgramBlock>>(result)
+            assertEquals(weeks, result.value.weeks.size)
+        }
+    }
+
+    @Test
+    fun sessionHasAtMostFiveExercisesSortedByHeaviness() {
+        val result = WeekAssembler.assembleWeek(ExerciseCatalog(), readyProfile(), 1, 1)
+        assertIs<DomainResult.Ok<TrainingWeek>>(result)
+        val catalog = ExerciseCatalog()
+        result.value.sessions.forEach { session ->
+            assertTrue(session.exercises.size <= 5)
+            val costs = session.exercises.map { catalog.require(it.exerciseId).fatigueCost.ordinal }
+            assertEquals(costs.sortedDescending(), costs)
+        }
     }
 
     @Test

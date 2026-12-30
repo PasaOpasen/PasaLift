@@ -7,6 +7,7 @@ data class RecoveryState(
     val currentSessionIndex: Int,
     val easierNextWeek: Boolean,
     val messages: List<String> = emptyList(),
+    val currentWeekIndex: Int = 0,
 )
 
 object WeekShift {
@@ -28,7 +29,7 @@ object WeekShift {
 
     fun currentWeek(state: RecoveryState): TrainingWeek? {
         val program = state.program ?: return null
-        return program.weeks.firstOrNull()
+        return program.weeks.getOrNull(state.currentWeekIndex) ?: program.weeks.firstOrNull()
     }
 }
 
@@ -67,31 +68,34 @@ object DiaryRecovery {
         easierRepeat: Boolean,
     ): RecoveryState {
         val program = state.program ?: return state
-        val current = program.weeks.firstOrNull() ?: return state
+        val currentIndex = state.currentWeekIndex.coerceIn(0, (program.weeks.size - 1).coerceAtLeast(0))
+        val current = program.weeks.getOrNull(currentIndex) ?: return state
         val rebuiltCurrent = WeekAssembler.assembleWeek(
             catalog = catalog,
             profile = state.profile,
             blockIndex = program.blockIndex,
             weekInBlock = current.weekInBlock,
             easierRepeat = easierRepeat,
+            weekNumber = current.weekNumber,
         )
-        val nextWeekNumber = if (current.weekInBlock == 4) 1 else current.weekInBlock + 1
-        val nextBlock = if (current.weekInBlock == 4) program.blockIndex + 1 else program.blockIndex
-        val rebuiltNext = WeekAssembler.assembleWeek(
-            catalog = catalog,
-            profile = state.profile,
-            blockIndex = nextBlock,
-            weekInBlock = nextWeekNumber,
-            easierRepeat = easierRepeat,
-        )
+        val nextIndex = currentIndex + 1
+        val nextWeek = program.weeks.getOrNull(nextIndex)
+        val rebuiltNext = nextWeek?.let {
+            WeekAssembler.assembleWeek(
+                catalog = catalog,
+                profile = state.profile,
+                blockIndex = program.blockIndex,
+                weekInBlock = it.weekInBlock,
+                easierRepeat = easierRepeat,
+                weekNumber = it.weekNumber,
+            )
+        }
         val weeks = program.weeks.toMutableList()
         if (rebuiltCurrent is DomainResult.Ok) {
-            weeks[0] = rebuiltCurrent.value
+            weeks[currentIndex] = rebuiltCurrent.value
         }
-        if (weeks.size > 1 && rebuiltNext is DomainResult.Ok && state.currentSessionIndex >= (weeks[0].sessions.size)) {
-            weeks[1] = rebuiltNext.value
-        } else if (weeks.size > 1 && rebuiltNext is DomainResult.Ok) {
-            weeks[1] = rebuiltNext.value
+        if (nextIndex < weeks.size && rebuiltNext is DomainResult.Ok) {
+            weeks[nextIndex] = rebuiltNext.value
         }
         return state.copy(program = program.copy(weeks = weeks), easierNextWeek = easierRepeat)
     }
@@ -122,7 +126,15 @@ object DiaryRecovery {
             messages += "ПДМ «${exercise.name}» обновлён умеренно."
         }
         val estimates = profile.estimates.toMutableMap()
-        estimates[exercise.id] = LiftEstimate(exercise.id, updatedMax, workoutId, drops)
+        estimates[exercise.id] = LiftEstimate(
+            exerciseId = exercise.id,
+            predictedMaxKg = updatedMax,
+            lastUpdatedWorkoutId = workoutId,
+            consecutiveDrops = drops,
+            recordWeightKg = current?.recordWeightKg,
+            recordReps = current?.recordReps,
+            recordRpe = current?.recordRpe ?: RpeScale.DEFAULT,
+        )
         return profile.copy(estimates = estimates)
     }
 
@@ -147,7 +159,7 @@ object DiaryRecovery {
         }
         if (!progressed) return profile
         val weights = profile.workingWeightsKg.toMutableMap()
-        weights[exercise.id] = WeightMath.roundNearest(currentWeight + WeightMath.STEP_KG)
+        weights[exercise.id] = WeightMath.roundDownProgram(currentWeight + WeightMath.PROGRAM_STEP_KG)
         return profile.copy(workingWeightsKg = weights)
     }
 
