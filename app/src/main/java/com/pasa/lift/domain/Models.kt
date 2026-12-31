@@ -310,31 +310,67 @@ object WeightMath {
 
     fun isOnProgramStep(kg: Double): Boolean = isOnStep(kg, PROGRAM_STEP_KG)
 
-    const val PICKER_MIN_KG = 10.0
-    const val PICKER_MAX_KG = 220.0
-
-    fun pickerChoices(
-        step: Double = PROGRAM_STEP_KG,
-        allowZero: Boolean = false,
-        currentKg: Double? = null,
-    ): List<Double> {
-        val values = mutableListOf<Double>()
-        var weight = if (allowZero) 0.0 else PICKER_MIN_KG
-        while (weight <= PICKER_MAX_KG + 1e-9) {
-            values += weight
-            weight += step
+    fun parseKg(raw: String): Double? {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return null
+        val normalized = buildString {
+            var separatorSeen = false
+            trimmed.forEach { char ->
+                when {
+                    char.isDigit() -> append(char)
+                    (char == '.' || char == ',' || char == ' ') && !separatorSeen -> {
+                        append('.')
+                        separatorSeen = true
+                    }
+                    else -> return null
+                }
+            }
         }
-        if (currentKg != null && currentKg >= 0.0 && values.none { kotlin.math.abs(it - currentKg) < 1e-6 }) {
-            values += currentKg
-            values.sort()
-        }
-        return values
+        if (normalized.isEmpty() || normalized == "." || normalized.endsWith('.')) return null
+        return normalized.toDoubleOrNull()
     }
 
-    fun nearestPickerValue(kg: Double, choices: List<Double>): Double {
-        if (choices.isEmpty()) return kg
-        return choices.minBy { kotlin.math.abs(it - kg) }
+    fun isIncompleteKg(raw: String): Boolean {
+        val trimmed = raw.trim()
+        return trimmed.isEmpty() || trimmed.endsWith('.') || trimmed.endsWith(',') || trimmed.endsWith(' ')
     }
+
+    fun validateInputKg(raw: String): DomainResult<Double> {
+        val value = parseKg(raw) ?: return DomainResult.Err("Вес должен быть числом не меньше 0.")
+        if (value < 0.0) {
+            return DomainResult.Err("Вес должен быть числом не меньше 0.")
+        }
+        if (!isOnProgramStep(value)) {
+            return DomainResult.Err("Вес должен быть кратен 2.5 кг.")
+        }
+        return DomainResult.Ok(value)
+    }
+
+    fun filterKgInput(raw: String): String {
+        return buildString {
+            var separatorSeen = false
+            raw.forEach { char ->
+                when {
+                    char.isDigit() -> append(char)
+                    (char == '.' || char == ',' || char == ' ') && !separatorSeen -> {
+                        append(char)
+                        separatorSeen = true
+                    }
+                }
+            }
+        }
+    }
+}
+
+object SetCompletion {
+    fun specifiedWeightKg(set: LoggedSet): Double? = set.addedWeightKg ?: set.weightKg
+
+    fun canMarkCompleted(set: LoggedSet): Boolean {
+        val weight = specifiedWeightKg(set) ?: return false
+        return weight >= 0.0 && WeightMath.isOnProgramStep(weight)
+    }
+
+    fun missingWeightMessage(): String = "Нельзя отметить подход без указанного веса."
 }
 
 data class RpeChoice(

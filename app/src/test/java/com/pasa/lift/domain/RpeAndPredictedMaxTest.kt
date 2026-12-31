@@ -2,25 +2,26 @@ package com.pasa.lift.domain
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class RpeAndPredictedMaxTest {
     @Test
-    fun weightPickerRunsFromTenToTwoHundredTwenty() {
-        val program = WeightMath.pickerChoices()
-        assertEquals(10.0, program.first())
-        assertEquals(220.0, program.last())
-        assertTrue(program.zipWithNext().all { (left, right) -> kotlin.math.abs((right - left) - 2.5) < 1e-6 })
-        val added = WeightMath.pickerChoices(allowZero = true)
-        assertEquals(0.0, added.first())
-        assertEquals(2.5, added[1])
-        assertEquals(220.0, added.last())
-        val calibration = WeightMath.pickerChoices(step = WeightMath.CALIBRATION_STEP_KG)
-        assertEquals(10.0, calibration.first())
-        assertEquals(220.0, calibration.last())
-        assertTrue(calibration.zipWithNext().all { (left, right) -> kotlin.math.abs((right - left) - 1.25) < 1e-6 })
+    fun weightTextAcceptsSeparatorsAndRequiresProgramStep() {
+        assertEquals(82.5, WeightMath.parseKg("82.5"))
+        assertEquals(82.5, WeightMath.parseKg("82,5"))
+        assertEquals(82.5, WeightMath.parseKg("82 5"))
+        assertEquals(0.0, WeightMath.parseKg("0"))
+        assertTrue(WeightMath.validateInputKg("100") is DomainResult.Ok)
+        assertTrue(WeightMath.validateInputKg("2,5") is DomainResult.Ok)
+        assertTrue(WeightMath.validateInputKg("2.25") is DomainResult.Err)
+        assertTrue(WeightMath.validateInputKg("-2.5") is DomainResult.Err)
+        assertTrue(WeightMath.validateInputKg("") is DomainResult.Err)
+        assertFalse(SetCompletion.canMarkCompleted(LoggedSet(SetKind.WORKING, reps = 5)))
+        assertTrue(SetCompletion.canMarkCompleted(LoggedSet(SetKind.WORKING, weightKg = 100.0, reps = 5)))
+        assertTrue(SetCompletion.canMarkCompleted(LoggedSet(SetKind.WORKING, addedWeightKg = 0.0, reps = 5)))
     }
 
     @Test

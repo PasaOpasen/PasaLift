@@ -69,13 +69,13 @@ object SessionSetAdjuster {
                 )
             }
         }
-        if (source.kind == SetKind.TOP && actualRpe - targetRpe >= 1.0) {
+        if ((source.kind == SetKind.TOP || source.kind == SetKind.CALIBRATION) && actualRpe - targetRpe >= 1.0) {
             val lastBackoff = working.indexOfLast { it.kind == SetKind.BACKOFF && !it.completed }
             if (lastBackoff >= 0) {
                 return working.filterIndexed { index, _ -> index != lastBackoff }
             }
         }
-        if (source.kind == SetKind.TOP && targetRpe - actualRpe >= 1.0 && predictedMaxKg != null) {
+        if ((source.kind == SetKind.TOP || source.kind == SetKind.CALIBRATION) && targetRpe - actualRpe >= 1.0 && predictedMaxKg != null) {
             return working.mapIndexed { offset, set ->
                 if (set.completed || set.kind != SetKind.BACKOFF) {
                     set

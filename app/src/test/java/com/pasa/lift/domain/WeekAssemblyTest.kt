@@ -164,5 +164,12 @@ class WeekAssemblyTest {
             result.value.sessions.flatMap { it.exercises }
                 .any { exercise -> exercise.sets.any { it.kind == SetKind.CALIBRATION } },
         )
+        result.value.sessions.flatMap { it.exercises }.forEach { exercise ->
+            val working = exercise.sets.count { it.countsTowardWorkingVolume }
+            assertTrue(working > 1, "${exercise.name} has $working working sets")
+        }
+        val calibrated = result.value.sessions.flatMap { it.exercises }
+            .first { exercise -> exercise.sets.any { it.kind == SetKind.CALIBRATION } }
+        assertTrue(calibrated.sets.count { it.kind != SetKind.WARMUP } > 1)
     }
 }

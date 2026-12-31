@@ -19,6 +19,7 @@ import com.pasa.lift.domain.PasaLiftEngine
 import com.pasa.lift.domain.PredictedDailyMax
 import com.pasa.lift.domain.ProfileRules
 import com.pasa.lift.domain.RpeScale
+import com.pasa.lift.domain.SetCompletion
 import com.pasa.lift.domain.SetKind
 import com.pasa.lift.domain.TrainingMode
 import com.pasa.lift.domain.UserProfile
@@ -63,6 +64,10 @@ class PasaLiftViewModel(
         state = state.copy(message = null)
     }
 
+    fun showMessage(text: String) {
+        state = state.copy(message = text)
+    }
+
     fun setDays(days: Int) = updateProfile(engine.profile.copy(trainingDaysPerWeek = days))
 
     fun setProgramWeeks(weeks: Int) {
@@ -73,8 +78,17 @@ class PasaLiftViewModel(
     }
 
     fun setBodyWeight(raw: String) {
-        val value = raw.replace(',', '.').toDoubleOrNull()
-        updateProfile(engine.profile.copy(bodyWeightKg = value))
+        if (raw.isBlank()) {
+            updateProfile(engine.profile.copy(bodyWeightKg = null), silent = true)
+            return
+        }
+        if (WeightMath.isIncompleteKg(raw)) return
+        val value = WeightMath.parseKg(raw)
+        if (value == null || value < 0.0) {
+            state = state.copy(message = "Вес тела должен быть числом не меньше 0.")
+            return
+        }
+        updateProfile(engine.profile.copy(bodyWeightKg = value), silent = true)
     }
 
     fun togglePriority(exerciseId: String) {
@@ -99,9 +113,18 @@ class PasaLiftViewModel(
 
     fun updatePersonalRecord(exerciseId: String, weightRaw: String, repsRaw: String, rpe: Double) {
         val exercise = engine.catalog.withProfile(engine.profile).firstOrNull { it.id == exerciseId } ?: return
-        val weight = weightRaw.replace(',', '.').toDoubleOrNull()
+        if (weightRaw.isBlank() || WeightMath.isIncompleteKg(weightRaw)) {
+            publish()
+            return
+        }
+        val parsed = WeightMath.validateInputKg(weightRaw)
+        if (parsed is DomainResult.Err) {
+            state = state.copy(message = parsed.message)
+            return
+        }
+        val weight = (parsed as DomainResult.Ok).value
         val reps = repsRaw.toIntOrNull()
-        if (weight == null || reps == null) {
+        if (reps == null) {
             publish()
             return
         }
@@ -264,6 +287,11 @@ class PasaLiftViewModel(
             logged.any { it.sets.isEmpty() }
         if (unfinished) {
             state = state.copy(message = "Отметьте все подходы галочкой, иначе тренировка не засчитывается.")
+            return
+        }
+        val missingWeight = logged.any { exercise -> exercise.sets.any { !SetCompletion.canMarkCompleted(it) } }
+        if (missingWeight) {
+            state = state.copy(message = SetCompletion.missingWeightMessage())
             return
         }
         val strengthTopMissing = logged.any { exercise ->

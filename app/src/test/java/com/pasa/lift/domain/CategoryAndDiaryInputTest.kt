@@ -2,6 +2,7 @@ package com.pasa.lift.domain
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 class CategoryAndDiaryInputTest {
@@ -77,6 +78,38 @@ class CategoryAndDiaryInputTest {
         val adjusted = SessionSetAdjuster.afterInput(bench, 80.0, planned, logged)
         assertEquals(3, adjusted.size)
         assertTrue((adjusted.last().weightKg ?: 0.0) < 100.0)
+    }
+
+    @Test
+    fun calibrationShowsMaxAndUpdatesFollowingSets() {
+        val bench = ExerciseCatalog().require(MandatoryExercises.BENCH)
+        val planned = SetPlanner.strengthSets(
+            exercise = bench,
+            predictedMaxKg = null,
+            bodyWeightKg = 80.0,
+            weekInBlock = 1,
+            priority = true,
+            secondExposure = false,
+            calibration = true,
+        )
+        assertTrue(planned.any { it.kind == SetKind.CALIBRATION })
+        assertTrue(planned.count { it.kind != SetKind.WARMUP } > 1)
+        val logged = planned.map { set ->
+            LoggedSet(
+                kind = set.kind,
+                weightKg = if (set.kind == SetKind.CALIBRATION) 80.0 else set.weightKg,
+                reps = set.reps,
+                rpe = if (set.kind == SetKind.CALIBRATION) 8.0 else null,
+            )
+        }
+        val predicted = PredictedDailyMax.estimate(80.0, 7, 8.0)
+        assertNotNull(predicted)
+        val adjusted = SessionSetAdjuster.afterInput(bench, 80.0, planned, logged)
+        val following = adjusted.filter { it.kind == SetKind.BACKOFF }
+        assertTrue(following.isNotEmpty())
+        assertTrue(following.all { (it.weightKg ?: 0.0) > 0.0 })
+        val expected = PredictedDailyMax.workingWeightKg(predicted!!, 7, 7.0)
+        assertEquals(expected, following.first().weightKg)
     }
 
     @Test

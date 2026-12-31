@@ -2,7 +2,6 @@ package com.pasa.lift.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -21,11 +20,11 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.pasa.lift.domain.CategoryLoad
 import com.pasa.lift.domain.CategoryRules
+import com.pasa.lift.domain.DomainResult
 import com.pasa.lift.domain.Exercise
 import com.pasa.lift.domain.InfluenceLevel
 import com.pasa.lift.domain.LiftEstimate
@@ -79,6 +78,7 @@ fun CatalogScreen(viewModel: PasaLiftViewModel, modifier: Modifier = Modifier) {
                     exercise = exercise,
                     estimate = estimate,
                     draft = draft,
+                    bodyWeightKg = state.snapshot.profile.bodyWeightKg,
                     expanded = expanded[exercise.id] == true,
                     onToggle = { expanded[exercise.id] = expanded[exercise.id] != true },
                     onDisabled = { disabled -> viewModel.setDisabled(exercise.id, disabled) },
@@ -170,6 +170,7 @@ private fun CatalogExercise(
     exercise: Exercise,
     estimate: LiftEstimate?,
     draft: RecordDraft,
+    bodyWeightKg: Double?,
     expanded: Boolean,
     onToggle: () -> Unit,
     onDisabled: (Boolean) -> Unit,
@@ -179,27 +180,26 @@ private fun CatalogExercise(
     onDraft: (RecordDraft) -> Unit,
     onCategories: (List<CategoryLoad>) -> Unit,
 ) {
-    val liveMax = liveEstimate(draft)
+    val liveMax = liveEstimate(exercise, draft, bodyWeightKg)
     val recordText = recordSummary(draft, estimate)
+    val shownMax = liveMax ?: estimate?.predictedMaxKg
     Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
         ScrollRow {
-            TextButton(onClick = onToggle) {
-                Text(if (expanded) "Свернуть" else "Открыть", maxLines = 1, softWrap = false)
-            }
+            ExpandIconButton(expanded = expanded, onClick = onToggle)
             OneLineText(exercise.name, style = MaterialTheme.typography.titleMedium)
-        }
-        OneLineText(CategoryRules.describe(exercise), style = MaterialTheme.typography.bodySmall)
-        if (recordText != null) {
-            OneLineText(recordText, style = MaterialTheme.typography.bodySmall)
-        }
-        if (!expanded) return
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-            OneLineText(if (exercise.disabled) "выключено" else "включено", modifier = Modifier.weight(1f))
             Switch(
                 checked = !exercise.disabled,
                 onCheckedChange = { enabled -> onDisabled(!enabled) },
             )
         }
+        OneLineText(CategoryRules.describe(exercise), style = MaterialTheme.typography.bodySmall)
+        if (recordText != null) {
+            OneLineText(recordText, style = MaterialTheme.typography.bodySmall)
+        }
+        if (shownMax != null) {
+            OneLineText("Максимум: ${Labels.formatKg(shownMax)} кг", style = MaterialTheme.typography.bodySmall)
+        }
+        if (!expanded) return
         ScrollRow {
             TrainingMode.entries.filter { mode ->
                 exercise.pattern != MovementPattern.CORE || mode != TrainingMode.STRENGTH
@@ -212,17 +212,9 @@ private fun CatalogExercise(
             }
         }
         ScrollRow {
-            WeightPickerButton(
-                value = draft.weight,
-                stepKg = WeightMath.CALIBRATION_STEP_KG,
-                allowZero = exercise.accounting == com.pasa.lift.domain.WeightAccounting.BODYWEIGHT_PLUS_LOAD,
-            ) { onDraft(draft.copy(weight = it)) }
+            WeightInputField(draft.weight) { onDraft(draft.copy(weight = it)) }
             RepsPickerButton(draft.reps) { onDraft(draft.copy(reps = it)) }
             RpePickerButton(draft.rpe) { value -> onDraft(draft.copy(rpe = value ?: RpeScale.DEFAULT)) }
-        }
-        val shownMax = liveMax ?: estimate?.predictedMaxKg
-        if (shownMax != null) {
-            OneLineText("Максимум: ${Labels.formatKg(shownMax)} кг")
         }
         if (!exercise.mandatory) {
             CategoryRules.displayOrder.forEach { category ->
@@ -248,7 +240,7 @@ private fun CatalogExercise(
             }
             ScrollRow {
                 TextButton(onClick = onRename) { Text("Переименовать", maxLines = 1, softWrap = false) }
-                TextButton(onClick = onDelete) { Text("Удалить", maxLines = 1, softWrap = false) }
+                DeleteIconButton(onClick = onDelete)
             }
         }
     }
@@ -261,9 +253,11 @@ private fun recordSummary(draft: RecordDraft, estimate: LiftEstimate?): String? 
     return "Рекорд: $weight кг × $reps · RPE ${Labels.formatRpe(draft.rpe)}"
 }
 
-private fun liveEstimate(draft: RecordDraft): Double? {
-    val weight = draft.weight.replace(',', '.').toDoubleOrNull() ?: return null
+private fun liveEstimate(exercise: Exercise, draft: RecordDraft, bodyWeightKg: Double?): Double? {
+    val parsed = WeightMath.validateInputKg(draft.weight)
+    val weight = (parsed as? DomainResult.Ok)?.value ?: return null
     val reps = draft.reps ?: return null
     val rounded = WeightMath.roundDown(weight)
-    return PredictedDailyMax.estimate(rounded, reps, draft.rpe)
+    val system = PredictedDailyMax.systemWeightKg(exercise, rounded, bodyWeightKg) ?: return null
+    return PredictedDailyMax.estimate(system, reps, draft.rpe)
 }

@@ -24,16 +24,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.pasa.lift.domain.CategoryRules
+import com.pasa.lift.domain.DomainResult
 import com.pasa.lift.domain.ExerciseAvailability
 import com.pasa.lift.domain.LoggedExercise
 import com.pasa.lift.domain.LoggedSet
 import com.pasa.lift.domain.PlannedExercise
+import com.pasa.lift.domain.PredictedDailyMax
 import com.pasa.lift.domain.ProgramRules
 import com.pasa.lift.domain.RpeScale
 import com.pasa.lift.domain.SessionSetAdjuster
+import com.pasa.lift.domain.SetCompletion
 import com.pasa.lift.domain.SetKind
 import com.pasa.lift.domain.TrainingWeek
 import com.pasa.lift.domain.WeightAccounting
+import com.pasa.lift.domain.WeightMath
 import com.pasa.lift.domain.WorkoutDraft
 
 private data class SetDraft(
@@ -123,13 +127,11 @@ fun ProgramScreen(viewModel: PasaLiftViewModel, modifier: Modifier = Modifier) {
                     label = item.name,
                 )
             }
-            TextButton(onClick = { createOpen = true }) {
-                Text("Создать", maxLines = 1, softWrap = false)
-            }
+            CreateIconButton(onClick = { createOpen = true })
         }
         if (active == null || program == null) {
             Text("Создайте программу: сначала заполните профиль, затем укажите имя.")
-            Button(onClick = { createOpen = true }) { Text("Создать программу", maxLines = 1, softWrap = false) }
+            CreateIconButton(onClick = { createOpen = true })
         } else {
             ScrollRow {
                 OneLineText(active.name, style = MaterialTheme.typography.titleMedium)
@@ -173,9 +175,13 @@ fun ProgramScreen(viewModel: PasaLiftViewModel, modifier: Modifier = Modifier) {
                                         persistDraft(nextDrafts = updated)
                                     },
                                     onToggle = { checked ->
-                                        val updated = updateDraft(drafts, exercise.exerciseId, index) { it.copy(completed = checked) }
-                                        drafts = updated
-                                        persistDraft(nextDrafts = updated)
+                                        if (checked && !SetCompletion.canMarkCompleted(draft.toLoggedSet())) {
+                                            viewModel.showMessage(SetCompletion.missingWeightMessage())
+                                        } else {
+                                            val updated = updateDraft(drafts, exercise.exerciseId, index) { it.copy(completed = checked) }
+                                            drafts = updated
+                                            persistDraft(nextDrafts = updated)
+                                        }
                                     },
                                     onDelete = {
                                         if (!draft.completed) {
@@ -185,6 +191,16 @@ fun ProgramScreen(viewModel: PasaLiftViewModel, modifier: Modifier = Modifier) {
                                         }
                                     },
                                 )
+                                if (draft.kind == SetKind.CALIBRATION && catalogExercise != null) {
+                                    val predicted = PredictedDailyMax.estimateFromLogged(
+                                        catalogExercise,
+                                        state.snapshot.profile.bodyWeightKg,
+                                        draft.toLoggedSet(),
+                                    )
+                                    if (predicted != null) {
+                                        OneLineText("Максимум: ${Labels.formatKg(predicted)} кг", style = MaterialTheme.typography.bodySmall)
+                                    }
+                                }
                             }
                             TextButton(onClick = {
                                 val last = sets.lastOrNull()
@@ -214,23 +230,24 @@ fun ProgramScreen(viewModel: PasaLiftViewModel, modifier: Modifier = Modifier) {
                         )
                         val extraExercise = state.exercises.firstOrNull { it.name.equals(extraName.trim(), ignoreCase = true) }
                         ScrollRow {
-                            WeightPickerButton(
-                                extraWeight,
-                                allowZero = extraExercise?.accounting == WeightAccounting.BODYWEIGHT_PLUS_LOAD,
-                            ) { extraWeight = it }
+                            WeightInputField(extraWeight) { extraWeight = it }
                             RepsPickerButton(extraReps) { extraReps = it }
                             RpePickerButton(extraRpe) { extraRpe = it ?: RpeScale.DEFAULT }
                         }
                         Button(onClick = {
-                            val updated = extraSets + SetDraft(
-                                kind = SetKind.TOP,
-                                weightText = extraWeight,
-                                reps = extraReps,
-                                rpe = extraRpe,
-                                usesAddedLoad = extraExercise?.accounting == WeightAccounting.BODYWEIGHT_PLUS_LOAD,
-                            )
-                            extraSets = updated
-                            persistDraft(nextExtraSets = updated)
+                            if (WeightMath.validateInputKg(extraWeight) is DomainResult.Err) {
+                                viewModel.showMessage("Укажите вес подхода: число не меньше 0 и кратное 2.5 кг.")
+                            } else {
+                                val updated = extraSets + SetDraft(
+                                    kind = SetKind.TOP,
+                                    weightText = extraWeight,
+                                    reps = extraReps,
+                                    rpe = extraRpe,
+                                    usesAddedLoad = extraExercise?.accounting == WeightAccounting.BODYWEIGHT_PLUS_LOAD,
+                                )
+                                extraSets = updated
+                                persistDraft(nextExtraSets = updated)
+                            }
                         }) { Text("Добавить подход вне плана", maxLines = 1, softWrap = false) }
                         extraSets.forEachIndexed { index, draft ->
                             DiarySetRow(
@@ -246,9 +263,13 @@ fun ProgramScreen(viewModel: PasaLiftViewModel, modifier: Modifier = Modifier) {
                                     persistDraft(nextExtraSets = updated)
                                 },
                                 onToggle = { checked ->
-                                    val updated = extraSets.toMutableList().also { it[index] = draft.copy(completed = checked) }
-                                    extraSets = updated
-                                    persistDraft(nextExtraSets = updated)
+                                    if (checked && !SetCompletion.canMarkCompleted(draft.toLoggedSet())) {
+                                        viewModel.showMessage(SetCompletion.missingWeightMessage())
+                                    } else {
+                                        val updated = extraSets.toMutableList().also { it[index] = draft.copy(completed = checked) }
+                                        extraSets = updated
+                                        persistDraft(nextExtraSets = updated)
+                                    }
                                 },
                                 onDelete = {
                                     if (!draft.completed) {
@@ -287,8 +308,9 @@ fun ProgramScreen(viewModel: PasaLiftViewModel, modifier: Modifier = Modifier) {
                     }
                 }
             }
-            TextButton(onClick = { planOpen = !planOpen }) {
-                Text(if (planOpen) "Скрыть всю программу" else "Показать всю программу", maxLines = 1, softWrap = false)
+            ScrollRow {
+                ExpandIconButton(expanded = planOpen, onClick = { planOpen = !planOpen })
+                OneLineText(if (planOpen) "Скрыть всю программу" else "Показать всю программу")
             }
             if (planOpen) {
                 Text("Вся программа: ${program.weeks.size} нед. Каждая ${ProgramRules.DELOAD_EVERY}-я неделя легче.")
@@ -305,12 +327,11 @@ fun ProgramScreen(viewModel: PasaLiftViewModel, modifier: Modifier = Modifier) {
                     )
                 }
             }
-            TextButton(onClick = { deleteId = active.id }) {
-                Text("Удалить программу", maxLines = 1, softWrap = false)
-            }
+            DeleteIconButton(onClick = { deleteId = active.id })
         }
-        TextButton(onClick = { historyOpen = !historyOpen }) {
-            Text(if (historyOpen) "Скрыть историю" else "История", maxLines = 1, softWrap = false)
+        ScrollRow {
+            ExpandIconButton(expanded = historyOpen, onClick = { historyOpen = !historyOpen })
+            OneLineText(if (historyOpen) "Скрыть историю" else "История")
         }
         if (historyOpen) {
             val history = state.snapshot.diary.workouts.filter {
@@ -528,11 +549,10 @@ private fun DiarySetRow(
     ScrollRow {
         Checkbox(checked = draft.completed, onCheckedChange = onToggle)
         OneLineText(Labels.setKind(draft.kind))
-        WeightPickerButton(
+        WeightInputField(
             value = draft.weightText,
             enabled = !draft.completed,
-            allowZero = draft.usesAddedLoad,
-            onSelect = { onChange(draft.copy(weightText = it, adjustedHint = null)) },
+            onValue = { onChange(draft.copy(weightText = it, adjustedHint = null)) },
         )
         RepsPickerButton(
             reps = draft.reps,
@@ -550,7 +570,7 @@ private fun DiarySetRow(
         }
         draft.adjustedHint?.let { OneLineText(it, style = MaterialTheme.typography.bodySmall) }
         if (!draft.completed) {
-            TextButton(onClick = onDelete) { Text("Удалить", maxLines = 1, softWrap = false) }
+            DeleteIconButton(onClick = onDelete)
         }
     }
 }
@@ -616,6 +636,7 @@ private fun maybeRecalculate(
     val edited = sets.getOrNull(index) ?: return drafts
     if (edited.kind == SetKind.WARMUP) return drafts
     if (edited.rpe == null || edited.reps == null) return drafts
+    if (WeightMath.validateInputKg(edited.weightText) is DomainResult.Err) return drafts
     return recalculate(drafts, exercise, catalogExercise, bodyWeightKg)
 }
 
@@ -678,7 +699,8 @@ private fun applyAdjusted(
 }
 
 private fun SetDraft.toLoggedSet(): LoggedSet {
-    val number = parseDecimal(weightText) ?: weightText.replace(',', '.').toDoubleOrNull()
+    val parsed = WeightMath.validateInputKg(weightText)
+    val number = (parsed as? DomainResult.Ok)?.value
     return LoggedSet(
         kind = kind,
         weightKg = if (usesAddedLoad) null else number,

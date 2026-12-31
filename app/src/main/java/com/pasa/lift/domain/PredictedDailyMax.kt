@@ -8,6 +8,18 @@ object PredictedDailyMax {
         return WeightMath.roundDown(weightKg / fraction)
     }
 
+    fun estimateFromLogged(
+        exercise: Exercise,
+        bodyWeightKg: Double?,
+        set: LoggedSet,
+    ): Double? {
+        val rpe = set.rpe ?: return null
+        val reps = set.reps ?: return null
+        val external = set.addedWeightKg ?: set.weightKg ?: return null
+        val system = systemWeightKg(exercise, external, bodyWeightKg) ?: return null
+        return estimate(system, reps, rpe)
+    }
+
     fun estimateFromRecord(weightKg: Double, reps: Int, rpe: Double = RpeScale.DEFAULT): Double? {
         val roundedWeight = WeightMath.roundDown(weightKg)
         return estimate(roundedWeight, reps, rpe)

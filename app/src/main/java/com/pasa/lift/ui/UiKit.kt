@@ -1,5 +1,6 @@
 package com.pasa.lift.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -9,13 +10,25 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -28,8 +41,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.pasa.lift.domain.DomainResult
 import com.pasa.lift.domain.RpeScale
 import com.pasa.lift.domain.WeightMath
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -83,39 +98,63 @@ fun ScrollChip(
 }
 
 @Composable
-fun WeightPickerButton(
+fun CompactIconButton(
+    onClick: () -> Unit,
+    contentDescription: String,
+    enabled: Boolean = true,
+    icon: @Composable () -> Unit,
+) {
+    IconButton(onClick = onClick, enabled = enabled, modifier = Modifier.height(36.dp).width(36.dp)) {
+        icon()
+    }
+}
+
+@Composable
+fun DeleteIconButton(onClick: () -> Unit, enabled: Boolean = true) {
+    CompactIconButton(onClick = onClick, contentDescription = "Удалить", enabled = enabled) {
+        Icon(Icons.Filled.Delete, contentDescription = "Удалить")
+    }
+}
+
+@Composable
+fun CreateIconButton(onClick: () -> Unit) {
+    CompactIconButton(onClick = onClick, contentDescription = "Создать") {
+        Icon(Icons.Filled.Add, contentDescription = "Создать")
+    }
+}
+
+@Composable
+fun ExpandIconButton(expanded: Boolean, onClick: () -> Unit) {
+    CompactIconButton(
+        onClick = onClick,
+        contentDescription = if (expanded) "Свернуть" else "Открыть",
+    ) {
+        Icon(
+            imageVector = if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+            contentDescription = if (expanded) "Свернуть" else "Открыть",
+        )
+    }
+}
+
+@Composable
+fun WeightInputField(
     value: String,
     enabled: Boolean = true,
-    stepKg: Double = WeightMath.PROGRAM_STEP_KG,
-    allowZero: Boolean = false,
-    onSelect: (String) -> Unit,
+    onValue: (String) -> Unit,
 ) {
-    var open by remember { mutableStateOf(false) }
-    val current = parseDecimal(value)
-    TextButton(onClick = { if (enabled) open = true }, enabled = enabled) {
-        Text(
-            current?.let { "${Labels.formatKg(it)} кг" } ?: "кг",
-            maxLines = 1,
-            softWrap = false,
-        )
-    }
-    if (open) {
-        val choices = WeightMath.pickerChoices(step = stepKg, allowZero = allowZero, currentKg = current)
-        val selected = current?.let { kg ->
-            val nearest = WeightMath.nearestPickerValue(kg, choices)
-            choices.indexOfFirst { kotlin.math.abs(it - nearest) < 1e-6 }.coerceAtLeast(0)
-        } ?: choices.indexOfFirst { it >= WeightMath.PICKER_MIN_KG }.coerceAtLeast(0)
-        CyclicPickerDialog(
-            title = "Вес, кг",
-            labels = choices.map { Labels.formatKg(it) },
-            selectedIndex = selected,
-            onDismiss = { open = false },
-            onConfirm = { index ->
-                choices.getOrNull(index)?.let { onSelect(Labels.formatKg(it)) }
-                open = false
-            },
-        )
-    }
+    val invalid = value.isNotBlank() &&
+        !WeightMath.isIncompleteKg(value) &&
+        WeightMath.validateInputKg(value) is DomainResult.Err
+    OutlinedTextField(
+        value = value,
+        onValueChange = { onValue(WeightMath.filterKgInput(it)) },
+        enabled = enabled,
+        singleLine = true,
+        isError = invalid,
+        label = { Text("кг", maxLines = 1, softWrap = false) },
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+        modifier = Modifier.widthIn(min = 72.dp, max = 96.dp),
+    )
 }
 
 @Composable
@@ -203,9 +242,15 @@ fun CyclicPickerDialog(
     onConfirm: (Int) -> Unit,
 ) {
     var current by remember { mutableIntStateOf(selectedIndex.coerceIn(0, (labels.size - 1).coerceAtLeast(0))) }
+    val currentLabel = labels.getOrNull(current).orEmpty()
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(title) },
+        title = {
+            Text(
+                if (currentLabel.isBlank()) title else "$title · $currentLabel",
+                maxLines = 2,
+            )
+        },
         text = {
             CyclicWheel(
                 labels = labels,
@@ -226,18 +271,21 @@ fun CyclicWheel(
     modifier: Modifier = Modifier,
 ) {
     if (labels.isEmpty()) return
-    val itemHeight = 44.dp
-    val visible = 5
+    val itemHeight = 36.dp
+    val visible = 3
     val loops = 400
     val count = labels.size
     val start = loops / 2 * count + selectedIndex.coerceIn(0, count - 1)
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = (start - visible / 2).coerceAtLeast(0))
     val fling = rememberSnapFlingBehavior(lazyListState = listState)
+    var highlighted by remember { mutableIntStateOf(selectedIndex.coerceIn(0, count - 1)) }
     LaunchedEffect(listState, labels) {
-        snapshotFlow {
-            val center = listState.firstVisibleItemIndex + visible / 2
-            ((center % count) + count) % count
-        }.distinctUntilChanged().collect { onSelectedIndex(it) }
+        snapshotFlow { centeredIndex(listState, count) }
+            .distinctUntilChanged()
+            .collect { index ->
+                highlighted = index
+                onSelectedIndex(index)
+            }
     }
     Box(
         modifier = modifier
@@ -245,6 +293,12 @@ fun CyclicWheel(
             .height(itemHeight * visible),
         contentAlignment = Alignment.Center,
     ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(itemHeight)
+                .background(MaterialTheme.colorScheme.primaryContainer, MaterialTheme.shapes.small),
+        )
         LazyColumn(
             state = listState,
             flingBehavior = fling,
@@ -253,7 +307,7 @@ fun CyclicWheel(
         ) {
             items(count * loops) { index ->
                 val label = labels[index % count]
-                val selected = index == listState.firstVisibleItemIndex + visible / 2
+                val selected = index % count == highlighted
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -262,7 +316,7 @@ fun CyclicWheel(
                 ) {
                     Text(
                         text = label,
-                        style = if (selected) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyMedium,
+                        style = if (selected) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodySmall,
                         color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         softWrap = false,
@@ -273,26 +327,21 @@ fun CyclicWheel(
     }
 }
 
-fun filterDecimal(value: String, maxFractionDigits: Int = 2): String {
-    val normalized = value.replace('.', ',')
-    val filtered = buildString {
-        var separatorSeen = false
-        normalized.forEach { char ->
-            when {
-                char.isDigit() -> append(char)
-                char == ',' && !separatorSeen -> {
-                    append(char)
-                    separatorSeen = true
-                }
-            }
-        }
+private fun centeredIndex(listState: LazyListState, count: Int): Int {
+    val layout = listState.layoutInfo
+    if (layout.visibleItemsInfo.isEmpty() || count <= 0) return 0
+    val viewportCenter = (layout.viewportStartOffset + layout.viewportEndOffset) / 2
+    val closest = layout.visibleItemsInfo.minBy { item ->
+        kotlin.math.abs((item.offset + item.size / 2) - viewportCenter)
     }
-    val parts = filtered.split(',')
-    return if (parts.size == 1) filtered else parts[0] + "," + parts[1].take(maxFractionDigits)
+    return ((closest.index % count) + count) % count
 }
 
-fun parseDecimal(text: String): Double? {
-    val normalized = text.replace(',', '.')
-    if (normalized.isEmpty() || normalized.endsWith('.')) return null
-    return normalized.toDoubleOrNull()
+fun filterDecimal(value: String, maxFractionDigits: Int = 2): String {
+    val filtered = WeightMath.filterKgInput(value)
+    val separator = filtered.indexOfFirst { it == '.' || it == ',' || it == ' ' }
+    if (separator < 0) return filtered
+    return filtered.take(separator + 1) + filtered.drop(separator + 1).filter { it.isDigit() }.take(maxFractionDigits)
 }
+
+fun parseDecimal(text: String): Double? = WeightMath.parseKg(text)

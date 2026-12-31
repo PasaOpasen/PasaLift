@@ -26,6 +26,7 @@ import com.pasa.lift.domain.CategoryRules
 import com.pasa.lift.domain.ProfileRules
 import com.pasa.lift.domain.ProgramRules
 import com.pasa.lift.domain.RpeScale
+import com.pasa.lift.domain.WeightMath
 
 @Composable
 fun ProfileScreen(viewModel: PasaLiftViewModel, modifier: Modifier = Modifier) {
@@ -82,8 +83,8 @@ fun ProfileScreen(viewModel: PasaLiftViewModel, modifier: Modifier = Modifier) {
         OutlinedTextField(
             value = body,
             onValueChange = {
-                body = it
-                viewModel.setBodyWeight(it)
+                body = WeightMath.filterKgInput(it)
+                viewModel.setBodyWeight(body)
             },
             label = { Text("Вес тела, кг") },
             modifier = Modifier.fillMaxWidth(),

@@ -188,13 +188,24 @@ object SetPlanner {
                 accounting = exercise.accounting,
                 bodyWeightKg = bodyWeightKg,
             )
-            return warmup + PlannedSet(
+            val calibrationSet = PlannedSet(
                 kind = SetKind.CALIBRATION,
                 reps = 7,
                 repsMin = 6,
                 repsMax = 8,
                 targetRpe = 8.0,
             )
+            val followCount = if (deload) 1 else 2
+            val following = List(followCount) {
+                PlannedSet(
+                    kind = SetKind.BACKOFF,
+                    reps = 7,
+                    repsMin = 6,
+                    repsMax = 8,
+                    targetRpe = 7.0,
+                )
+            }
+            return warmup + calibrationSet + following
         }
 
         val topWeight = PredictedDailyMax.workingWeightKg(predictedMaxKg, topReps, topRpe)

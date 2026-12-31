@@ -328,8 +328,12 @@ object WeekAssembler {
                             exercise.copy(
                                 role = ExerciseRole.VARIATION,
                                 mode = TrainingMode.VARIATION,
-                                sets = exercise.sets.filter { it.kind != SetKind.TOP && it.kind != SetKind.BACKOFF }.ifEmpty {
-                                    exercise.sets.map { it.copy(kind = if (it.kind == SetKind.WARMUP) SetKind.WARMUP else SetKind.WORKING) }
+                                sets = exercise.sets.map { set ->
+                                    if (set.kind == SetKind.WARMUP) {
+                                        set
+                                    } else {
+                                        set.copy(kind = SetKind.WORKING, targetRpe = set.targetRpe ?: 7.0)
+                                    }
                                 },
                             )
                         } else {
