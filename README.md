@@ -36,6 +36,8 @@ app/build/outputs/apk/debug/PasaLift.apk
 
 `make check` запускает тесты и debug-сборку. `make install-debug` ставит уже собранный debug APK по кабелю. Если файла ещё нет, сначала выполните `make debug`.
 
+Проверка на телефоне по USB описана в `device-debug/README.md`. Команды лежат в `device-debug/pasa_adb.py`: статус, снимок экрана, дерево элементов, вкладки и перезапуск приложения.
+
 Release-сборка для GitHub подписывается постоянным ключом. Ключ создаётся один раз и в git не попадает:
 
 ```bash
