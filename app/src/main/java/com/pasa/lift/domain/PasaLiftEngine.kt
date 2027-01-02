@@ -39,7 +39,7 @@ class PasaLiftEngine(
 
     fun load(snapshot: AppSnapshot) {
         catalog.replaceAll(snapshot.catalog)
-        profile = snapshot.profile
+        profile = ModeRules.sanitize(catalog, snapshot.profile)
         diary = snapshot.diary
         programs = snapshot.programs.ifEmpty {
             snapshot.program?.let { block ->

@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
@@ -24,6 +23,8 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -46,6 +47,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.pasa.lift.domain.DomainResult
 import com.pasa.lift.domain.RpeScale
+import com.pasa.lift.domain.TrainingMode
 import com.pasa.lift.domain.WeightMath
 import kotlinx.coroutines.flow.distinctUntilChanged
 
@@ -136,24 +138,67 @@ fun ExpandIconButton(expanded: Boolean, onClick: () -> Unit) {
     }
 }
 
+val WeightFieldWidth = 76.dp
+
+@Composable
+fun ModePickerButton(
+    current: TrainingMode,
+    allowed: List<TrainingMode>,
+    onSelect: (TrainingMode) -> Unit,
+) {
+    var open by remember { mutableStateOf(false) }
+    ScrollRow {
+        OneLineText("Режим тренировки:")
+        Box {
+            TextButton(onClick = { open = true }) {
+                Text(Labels.mode(current), maxLines = 1, softWrap = false)
+            }
+            DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+                allowed.forEach { mode ->
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                Labels.modeChoice(mode),
+                                maxLines = 2,
+                            )
+                        },
+                        onClick = {
+                            onSelect(mode)
+                            open = false
+                        },
+                    )
+                }
+            }
+        }
+    }
+}
+
 @Composable
 fun WeightInputField(
     value: String,
     enabled: Boolean = true,
+    label: String = "кг",
+    requireProgramStep: Boolean = true,
     onValue: (String) -> Unit,
 ) {
     val invalid = value.isNotBlank() &&
         !WeightMath.isIncompleteKg(value) &&
-        WeightMath.validateInputKg(value) is DomainResult.Err
+        if (requireProgramStep) {
+            WeightMath.validateInputKg(value) is DomainResult.Err
+        } else {
+            val parsed = WeightMath.parseKg(value)
+            parsed == null || parsed < 0.0
+        }
     OutlinedTextField(
         value = value,
         onValueChange = { onValue(WeightMath.filterKgInput(it)) },
         enabled = enabled,
         singleLine = true,
         isError = invalid,
-        label = { Text("кг", maxLines = 1, softWrap = false) },
+        label = { Text(label, maxLines = 1, softWrap = false) },
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-        modifier = Modifier.widthIn(min = 72.dp, max = 96.dp),
+        textStyle = MaterialTheme.typography.bodyMedium,
+        modifier = Modifier.width(WeightFieldWidth),
     )
 }
 

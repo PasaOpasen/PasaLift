@@ -24,8 +24,8 @@ object ProfileRules {
         mode: TrainingMode,
     ): DomainResult<UserProfile> {
         val exercise = catalog.get(exerciseId) ?: return DomainResult.Err("Упражнение не найдено.")
-        if (exercise.pattern == MovementPattern.CORE && mode == TrainingMode.STRENGTH) {
-            return DomainResult.Err("Упражнение корпуса нельзя сделать силовым приоритетом.")
+        ModeRules.rejectionMessage(exercise, mode)?.let { message ->
+            return DomainResult.Err(message)
         }
         val overrides = profile.modeOverrides.toMutableMap()
         overrides[exerciseId] = mode
@@ -82,6 +82,9 @@ object ProfileRules {
             if (exercise.pattern == MovementPattern.CORE) {
                 return DomainResult.Err("Упражнение корпуса нельзя сделать приоритетом силы.")
             }
+            if (!ModeRules.allows(exercise, TrainingMode.STRENGTH)) {
+                return DomainResult.Err("Это упражнение нельзя вести в режиме силы.")
+            }
             selected += exercise
         }
         val groupErrors = CategoryRules.checkStrengthPriorities(selected)
@@ -102,6 +105,7 @@ object ProfileRules {
         if (exercise.disabled) return "выключено"
         if (exercise.currentMode == TrainingMode.CORE_SKILL) return "режим «другое»"
         if (exercise.pattern == MovementPattern.CORE) return "корпус"
+        if (!ModeRules.allows(exercise, TrainingMode.STRENGTH)) return "нельзя в режиме силы"
         if (profile.priorityExerciseIds.size >= 3) return "уже выбрано 3"
         val selected = profile.priorityExerciseIds.mapNotNull { id -> resolved.firstOrNull { it.id == id } }
         if (selected.isEmpty()) return null
@@ -158,7 +162,7 @@ object PriorityResolver {
         val usedHighGroups = mutableSetOf<ExerciseCategory>()
 
         val selected = profile.priorityExerciseIds.mapNotNull { exercises[it] }
-            .filter { !it.disabled }
+            .filter { ModeRules.canBeStrengthPriority(it) }
 
         selected.forEach { exercise ->
             val group = exercise.primaryCategory()

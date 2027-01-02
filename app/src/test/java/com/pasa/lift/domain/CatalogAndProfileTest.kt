@@ -71,6 +71,64 @@ class CatalogAndProfileTest {
     }
 
     @Test
+    fun forbiddenModesAreRejectedAndSanitized() {
+        val catalog = ExerciseCatalog()
+        assertIs<DomainResult.Err>(
+            ProfileRules.changeMode(catalog, UserProfile(), MandatoryExercises.BENCH, TrainingMode.VOLUME),
+        )
+        assertIs<DomainResult.Err>(
+            ProfileRules.changeMode(catalog, UserProfile(), MandatoryExercises.DEADLIFT_CONVENTIONAL, TrainingMode.VOLUME),
+        )
+        assertIs<DomainResult.Err>(
+            ProfileRules.changeMode(catalog, UserProfile(), MandatoryExercises.LAT_PULLDOWN, TrainingMode.STRENGTH),
+        )
+        assertIs<DomainResult.Err>(
+            ProfileRules.changeMode(catalog, UserProfile(), MandatoryExercises.LEG_PRESS, TrainingMode.STRENGTH),
+        )
+        assertIs<DomainResult.Err>(
+            ProfileRules.changeMode(catalog, UserProfile(), MandatoryExercises.SQUAT_HACK, TrainingMode.STRENGTH),
+        )
+        assertIs<DomainResult.Err>(
+            ProfileRules.setPriorities(catalog, UserProfile(), listOf(MandatoryExercises.LAT_PULLDOWN)),
+        )
+
+        val stale = UserProfile(
+            modeOverrides = mapOf(
+                MandatoryExercises.BENCH to TrainingMode.VOLUME,
+                MandatoryExercises.LAT_PULLDOWN to TrainingMode.STRENGTH,
+            ),
+            priorityExerciseIds = listOf(MandatoryExercises.LAT_PULLDOWN),
+        )
+        val cleaned = ModeRules.sanitize(catalog, stale)
+        assertEquals(TrainingMode.STRENGTH, catalog.withProfile(cleaned).first { it.id == MandatoryExercises.BENCH }.currentMode)
+        assertEquals(TrainingMode.VOLUME, catalog.withProfile(cleaned).first { it.id == MandatoryExercises.LAT_PULLDOWN }.currentMode)
+        assertTrue(cleaned.priorityExerciseIds.isEmpty())
+
+        val engine = PasaLiftEngine()
+        engine.load(
+            AppSnapshot(
+                catalog = catalog.all(),
+                profile = stale,
+                diary = Diary(),
+            ),
+        )
+        assertEquals(TrainingMode.STRENGTH, engine.catalog.withProfile(engine.profile).first { it.id == MandatoryExercises.BENCH }.currentMode)
+        assertEquals(TrainingMode.VOLUME, engine.catalog.withProfile(engine.profile).first { it.id == MandatoryExercises.LAT_PULLDOWN }.currentMode)
+        assertTrue(engine.profile.priorityExerciseIds.isEmpty())
+
+        val encoded = BackupCodec.encode(
+            AppSnapshot(catalog = catalog.all(), profile = stale, diary = Diary()),
+        )
+        val decoded = BackupCodec.decode(encoded, engine.snapshot())
+        assertIs<DomainResult.Ok<AppSnapshot>>(decoded)
+        val restored = PasaLiftEngine()
+        restored.load(decoded.value)
+        assertEquals(TrainingMode.STRENGTH, restored.catalog.withProfile(restored.profile).first { it.id == MandatoryExercises.BENCH }.currentMode)
+        assertEquals(TrainingMode.VOLUME, restored.catalog.withProfile(restored.profile).first { it.id == MandatoryExercises.LAT_PULLDOWN }.currentMode)
+        assertTrue(restored.profile.priorityExerciseIds.isEmpty())
+    }
+
+    @Test
     fun disabledExerciseCannotBePriority() {
         val catalog = ExerciseCatalog()
         val disabled = ProfileRules.setDisabled(catalog, UserProfile(), MandatoryExercises.SQUAT_LOW_BAR, true)

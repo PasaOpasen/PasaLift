@@ -237,7 +237,7 @@ object WeekAssembler {
         substitutedFrom: Exercise?,
     ): PlannedExercise {
         val current = catalog.withProfile(profile).first { it.id == exercise.id }
-        val mode = when (slot.role) {
+        val requestedMode = when (slot.role) {
             ExerciseRole.PRIORITY, ExerciseRole.HEAVY -> {
                 if (current.currentMode == TrainingMode.STRENGTH || slot.role == ExerciseRole.PRIORITY) {
                     TrainingMode.STRENGTH
@@ -250,6 +250,7 @@ object WeekAssembler {
             ExerciseRole.CORE -> TrainingMode.CORE_SKILL
             ExerciseRole.ACCESSORY -> current.currentMode
         }
+        val mode = ModeRules.resolvedMode(current, requestedMode)
         val estimate = profile.estimates[current.id]?.predictedMaxKg
         val working = profile.workingWeightsKg[current.id] ?: estimate?.let { max ->
             PredictedDailyMax.workingWeightKg(max, 6, 7.5)

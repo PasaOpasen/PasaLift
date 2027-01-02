@@ -37,6 +37,15 @@ object Labels {
         TrainingMode.CORE_SKILL -> "другое"
     }
 
+    fun modeDescription(mode: TrainingMode): String = when (mode) {
+        TrainingMode.STRENGTH -> "верхний подход и расчёт максимума"
+        TrainingMode.VARIATION -> "соседнее движение, 4–8 повторов"
+        TrainingMode.VOLUME -> "6–12 повторов, рост по запасу"
+        TrainingMode.CORE_SKILL -> "повторы или время с запасом"
+    }
+
+    fun modeChoice(mode: TrainingMode): String = "${mode(mode)} (${modeDescription(mode)})"
+
     fun role(role: ExerciseRole): String = when (role) {
         ExerciseRole.HEAVY -> "тяжёлое"
         ExerciseRole.VARIATION -> "вариация"

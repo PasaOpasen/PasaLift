@@ -12,7 +12,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -26,7 +25,6 @@ import com.pasa.lift.domain.CategoryRules
 import com.pasa.lift.domain.ProfileRules
 import com.pasa.lift.domain.ProgramRules
 import com.pasa.lift.domain.RpeScale
-import com.pasa.lift.domain.WeightMath
 
 @Composable
 fun ProfileScreen(viewModel: PasaLiftViewModel, modifier: Modifier = Modifier) {
@@ -80,15 +78,14 @@ fun ProfileScreen(viewModel: PasaLiftViewModel, modifier: Modifier = Modifier) {
                 )
             }
         }
-        OutlinedTextField(
+        Text("Вес тела")
+        WeightInputField(
             value = body,
-            onValueChange = {
-                body = WeightMath.filterKgInput(it)
+            requireProgramStep = false,
+            onValue = {
+                body = it
                 viewModel.setBodyWeight(body)
             },
-            label = { Text("Вес тела, кг") },
-            modifier = Modifier.fillMaxWidth(),
-            singleLine = true,
         )
         Text("Развитие силы: 1, 2 или 3 упражнения из разных групп.")
         Text("В одной группе можно взять только одно упражнение с высоким влиянием.")

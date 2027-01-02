@@ -17,7 +17,7 @@ class ExerciseCatalog(
     fun withProfile(profile: UserProfile): List<Exercise> {
         return all().map { exercise ->
             exercise.copy(
-                currentMode = profile.modeOverrides[exercise.id] ?: exercise.defaultMode,
+                currentMode = ModeRules.resolvedMode(exercise, profile.modeOverrides[exercise.id]),
                 disabled = exercise.id in profile.disabledExerciseIds,
                 categories = profile.customCategories[exercise.id] ?: exercise.categories,
             )
@@ -39,8 +39,18 @@ class ExerciseCatalog(
         if (exercises.values.any { it.name.equals(trimmed, ignoreCase = true) }) {
             return DomainResult.Err("Упражнение с таким именем уже есть.")
         }
-        if (pattern == MovementPattern.CORE && defaultMode == TrainingMode.STRENGTH) {
-            return DomainResult.Err("Упражнение корпуса нельзя вести в силовом режиме.")
+        val preview = Exercise(
+            id = "preview",
+            name = trimmed,
+            pattern = pattern,
+            defaultMode = defaultMode,
+            currentMode = defaultMode,
+            fatigueCost = fatigueCost,
+            accounting = accounting,
+            mandatory = false,
+        )
+        ModeRules.rejectionMessage(preview, defaultMode)?.let { message ->
+            return DomainResult.Err(message)
         }
         val exercise = Exercise(
             id = "custom_${trimmed.lowercase().replace(Regex("[^a-zа-я0-9]+"), "_")}_${exercises.size}",

@@ -55,7 +55,11 @@ class PasaLiftViewModel(
         viewModelScope.launch {
             val loaded = withContext(Dispatchers.IO) { store.load() }
             engine.load(loaded)
-            publish()
+            if (engine.profile != loaded.profile) {
+                persistAndPublish()
+            } else {
+                publish()
+            }
             state = state.copy(loaded = true)
         }
     }

@@ -1,12 +1,20 @@
 package com.pasa.lift.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
@@ -15,6 +23,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -26,13 +35,17 @@ import com.pasa.lift.domain.CategoryLoad
 import com.pasa.lift.domain.CategoryRules
 import com.pasa.lift.domain.DomainResult
 import com.pasa.lift.domain.Exercise
+import com.pasa.lift.domain.FatigueCost
 import com.pasa.lift.domain.InfluenceLevel
 import com.pasa.lift.domain.LiftEstimate
+import com.pasa.lift.domain.ModeRules
 import com.pasa.lift.domain.MovementPattern
 import com.pasa.lift.domain.PredictedDailyMax
 import com.pasa.lift.domain.RpeScale
 import com.pasa.lift.domain.TrainingMode
+import com.pasa.lift.domain.WeightAccounting
 import com.pasa.lift.domain.WeightMath
+import kotlinx.coroutines.delay
 
 private data class RecordDraft(
     val weight: String = "",
@@ -51,86 +64,128 @@ fun CatalogScreen(viewModel: PasaLiftViewModel, modifier: Modifier = Modifier) {
     var deleteTarget by remember { mutableStateOf<Exercise?>(null) }
     val drafts = remember { mutableStateMapOf<String, RecordDraft>() }
     val expanded = remember { mutableStateMapOf<String, Boolean>() }
+    val listState = rememberLazyListState()
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(12.dp),
+    LazyColumn(
+        state = listState,
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Text("Каталог", style = MaterialTheme.typography.headlineSmall)
+        item(key = "title") {
+            Text("Каталог", style = MaterialTheme.typography.headlineSmall)
+        }
         CategoryRules.displayOrder.forEach { category ->
             val group = state.exercises.filter { exercise ->
                 exercise.categories.any { it.category == category } ||
                     (exercise.categories.isEmpty() && exercise.primaryCategory() == category)
             }
             if (group.isEmpty()) return@forEach
-            Text(Labels.category(category), style = MaterialTheme.typography.titleMedium)
+            item(key = "category-${category.name}") {
+                Text(Labels.category(category), style = MaterialTheme.typography.titleMedium)
+            }
             group.forEach { exercise ->
-                val estimate = state.snapshot.profile.estimates[exercise.id]
-                val draft = drafts[exercise.id] ?: RecordDraft(
-                    weight = estimate?.recordWeightKg?.let(Labels::formatKg).orEmpty(),
-                    reps = estimate?.recordReps,
-                    rpe = estimate?.recordRpe ?: RpeScale.DEFAULT,
-                )
-                CatalogExercise(
-                    exercise = exercise,
-                    estimate = estimate,
-                    draft = draft,
-                    bodyWeightKg = state.snapshot.profile.bodyWeightKg,
-                    expanded = expanded[exercise.id] == true,
-                    onToggle = { expanded[exercise.id] = expanded[exercise.id] != true },
-                    onDisabled = { disabled -> viewModel.setDisabled(exercise.id, disabled) },
-                    onMode = { mode -> viewModel.changeMode(exercise.id, mode) },
-                    onRename = {
-                        renameTarget = exercise
-                        renameValue = exercise.name
-                    },
-                    onDelete = { deleteTarget = exercise },
-                    onDraft = { next ->
-                        drafts[exercise.id] = next
-                        viewModel.updatePersonalRecord(
-                            exercise.id,
-                            next.weight,
-                            next.reps?.toString().orEmpty(),
-                            next.rpe,
-                        )
-                    },
-                    onCategories = { categories -> viewModel.updateCustomCategories(exercise.id, categories) },
-                )
+                val itemKey = "${category.name}-${exercise.id}"
+                item(key = itemKey) {
+                    val estimate = state.snapshot.profile.estimates[exercise.id]
+                    val draft = drafts[exercise.id] ?: RecordDraft(
+                        weight = estimate?.recordWeightKg?.let(Labels::formatKg).orEmpty(),
+                        reps = estimate?.recordReps,
+                        rpe = estimate?.recordRpe ?: RpeScale.DEFAULT,
+                    )
+                    CatalogExercise(
+                        exercise = exercise,
+                        estimate = estimate,
+                        draft = draft,
+                        bodyWeightKg = state.snapshot.profile.bodyWeightKg,
+                        expanded = expanded[exercise.id] == true,
+                        itemKey = itemKey,
+                        listState = listState,
+                        onToggle = { expanded[exercise.id] = expanded[exercise.id] != true },
+                        onDisabled = { disabled -> viewModel.setDisabled(exercise.id, disabled) },
+                        onMode = { mode -> viewModel.changeMode(exercise.id, mode) },
+                        onRename = {
+                            renameTarget = exercise
+                            renameValue = exercise.name
+                        },
+                        onDelete = { deleteTarget = exercise },
+                        onDraft = { next ->
+                            drafts[exercise.id] = next
+                            viewModel.updatePersonalRecord(
+                                exercise.id,
+                                next.weight,
+                                next.reps?.toString().orEmpty(),
+                                next.rpe,
+                            )
+                        },
+                        onCategories = { categories -> viewModel.updateCustomCategories(exercise.id, categories) },
+                        modifier = Modifier.animateItem(),
+                    )
+                }
             }
         }
-        Text("Добавить своё упражнение", style = MaterialTheme.typography.titleMedium)
-        OutlinedTextField(
-            value = newName,
-            onValueChange = { newName = it },
-            label = { Text("Имя") },
-            modifier = Modifier.fillMaxWidth(),
-            singleLine = true,
-        )
-        ScrollRow {
-            MovementPattern.entries.forEach { pattern ->
-                ScrollChip(
-                    selected = newPattern == pattern,
-                    onClick = { newPattern = pattern },
-                    label = Labels.pattern(pattern),
-                )
+        item(key = "add-title") {
+            Text("Добавить своё упражнение", style = MaterialTheme.typography.titleMedium)
+        }
+        item(key = "add-name") {
+            OutlinedTextField(
+                value = newName,
+                onValueChange = { newName = it },
+                label = { Text("Имя") },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+            )
+        }
+        item(key = "add-pattern") {
+            ScrollRow {
+                MovementPattern.entries.forEach { pattern ->
+                    ScrollChip(
+                        selected = newPattern == pattern,
+                        onClick = {
+                            newPattern = pattern
+                            val preview = Exercise(
+                                id = "new",
+                                name = "новое",
+                                pattern = pattern,
+                                defaultMode = newMode,
+                                currentMode = newMode,
+                                fatigueCost = FatigueCost.LOW,
+                                accounting = WeightAccounting.EXTERNAL,
+                                mandatory = false,
+                            )
+                            if (!ModeRules.allows(preview, newMode)) {
+                                newMode = ModeRules.resolvedMode(preview, newMode)
+                            }
+                        },
+                        label = Labels.pattern(pattern),
+                    )
+                }
             }
         }
-        ScrollRow {
-            TrainingMode.entries.filter { newPattern != MovementPattern.CORE || it != TrainingMode.STRENGTH }.forEach { mode ->
-                ScrollChip(
-                    selected = newMode == mode,
-                    onClick = { newMode = mode },
-                    label = Labels.mode(mode),
-                )
-            }
+        item(key = "add-mode") {
+            ModePickerButton(
+                current = newMode,
+                allowed = ModeRules.allowedModes(
+                    Exercise(
+                        id = "new",
+                        name = newName.ifBlank { "новое" },
+                        pattern = newPattern,
+                        defaultMode = newMode,
+                        currentMode = newMode,
+                        fatigueCost = FatigueCost.LOW,
+                        accounting = WeightAccounting.EXTERNAL,
+                        mandatory = false,
+                    ),
+                ),
+                onSelect = { newMode = it },
+            )
         }
-        Button(onClick = {
-            viewModel.addCustom(newName, newPattern, newMode)
-            newName = ""
-        }) { Text("Добавить", maxLines = 1, softWrap = false) }
+        item(key = "add-button") {
+            Button(onClick = {
+                viewModel.addCustom(newName, newPattern, newMode)
+                newName = ""
+            }) { Text("Добавить", maxLines = 1, softWrap = false) }
+        }
     }
 
     renameTarget?.let { exercise ->
@@ -172,6 +227,8 @@ private fun CatalogExercise(
     draft: RecordDraft,
     bodyWeightKg: Double?,
     expanded: Boolean,
+    itemKey: String,
+    listState: LazyListState,
     onToggle: () -> Unit,
     onDisabled: (Boolean) -> Unit,
     onMode: (TrainingMode) -> Unit,
@@ -179,11 +236,43 @@ private fun CatalogExercise(
     onDelete: () -> Unit,
     onDraft: (RecordDraft) -> Unit,
     onCategories: (List<CategoryLoad>) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val liveMax = liveEstimate(exercise, draft, bodyWeightKg)
     val recordText = recordSummary(draft, estimate)
     val shownMax = liveMax ?: estimate?.predictedMaxKg
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
+    LaunchedEffect(expanded, itemKey) {
+        if (!expanded) return@LaunchedEffect
+        var lastSize = -1
+        var stableFrames = 0
+        repeat(16) {
+            delay(40)
+            val layout = listState.layoutInfo
+            val item = layout.visibleItemsInfo.firstOrNull { it.key == itemKey } ?: return@repeat
+            if (item.size == lastSize) {
+                stableFrames += 1
+            } else {
+                stableFrames = 0
+                lastSize = item.size
+            }
+            if (stableFrames >= 2 && lastSize > 0) {
+                val delta = CatalogReveal.scrollDeltaPx(
+                    itemOffset = item.offset,
+                    itemSize = item.size,
+                    viewportStart = layout.viewportStartOffset,
+                    viewportEnd = layout.viewportEndOffset,
+                )
+                if (delta != 0) {
+                    listState.animateScrollBy(delta.toFloat())
+                }
+                return@LaunchedEffect
+            }
+        }
+    }
+    Column(
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+        modifier = modifier.fillMaxWidth(),
+    ) {
         ScrollRow {
             ExpandIconButton(expanded = expanded, onClick = onToggle)
             OneLineText(exercise.name, style = MaterialTheme.typography.titleMedium)
@@ -199,48 +288,49 @@ private fun CatalogExercise(
         if (shownMax != null) {
             OneLineText("Максимум: ${Labels.formatKg(shownMax)} кг", style = MaterialTheme.typography.bodySmall)
         }
-        if (!expanded) return
-        ScrollRow {
-            TrainingMode.entries.filter { mode ->
-                exercise.pattern != MovementPattern.CORE || mode != TrainingMode.STRENGTH
-            }.forEach { mode ->
-                ScrollChip(
-                    selected = exercise.currentMode == mode,
-                    onClick = { onMode(mode) },
-                    label = Labels.mode(mode),
+        AnimatedVisibility(
+            visible = expanded,
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut(),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
+                ModePickerButton(
+                    current = exercise.currentMode,
+                    allowed = ModeRules.allowedModes(exercise),
+                    onSelect = onMode,
                 )
-            }
-        }
-        ScrollRow {
-            WeightInputField(draft.weight) { onDraft(draft.copy(weight = it)) }
-            RepsPickerButton(draft.reps) { onDraft(draft.copy(reps = it)) }
-            RpePickerButton(draft.rpe) { value -> onDraft(draft.copy(rpe = value ?: RpeScale.DEFAULT)) }
-        }
-        if (!exercise.mandatory) {
-            CategoryRules.displayOrder.forEach { category ->
-                val current = exercise.categories.firstOrNull { it.category == category }
                 ScrollRow {
-                    ScrollChip(
-                        selected = current == null,
-                        onClick = { onCategories(exercise.categories.filterNot { it.category == category }) },
-                        label = "${Labels.category(category)}: нет",
-                    )
-                    InfluenceLevel.entries.forEach { influence ->
-                        ScrollChip(
-                            selected = current?.influence == influence,
-                            onClick = {
-                                val next = exercise.categories.filterNot { it.category == category } +
-                                    CategoryLoad(category, influence)
-                                onCategories(next)
-                            },
-                            label = "${Labels.category(category)}: ${Labels.influence(influence)}",
-                        )
+                    WeightInputField(draft.weight) { onDraft(draft.copy(weight = it)) }
+                    RepsPickerButton(draft.reps) { onDraft(draft.copy(reps = it)) }
+                    RpePickerButton(draft.rpe) { value -> onDraft(draft.copy(rpe = value ?: RpeScale.DEFAULT)) }
+                }
+                if (!exercise.mandatory) {
+                    CategoryRules.displayOrder.forEach { category ->
+                        val current = exercise.categories.firstOrNull { it.category == category }
+                        ScrollRow {
+                            ScrollChip(
+                                selected = current == null,
+                                onClick = { onCategories(exercise.categories.filterNot { it.category == category }) },
+                                label = "${Labels.category(category)}: нет",
+                            )
+                            InfluenceLevel.entries.forEach { influence ->
+                                ScrollChip(
+                                    selected = current?.influence == influence,
+                                    onClick = {
+                                        val next = exercise.categories.filterNot { it.category == category } +
+                                            CategoryLoad(category, influence)
+                                        onCategories(next)
+                                    },
+                                    label = "${Labels.category(category)}: ${Labels.influence(influence)}",
+                                )
+                            }
+                        }
+                    }
+                    ScrollRow {
+                        TextButton(onClick = onRename) { Text("Переименовать", maxLines = 1, softWrap = false) }
+                        DeleteIconButton(onClick = onDelete)
                     }
                 }
-            }
-            ScrollRow {
-                TextButton(onClick = onRename) { Text("Переименовать", maxLines = 1, softWrap = false) }
-                DeleteIconButton(onClick = onDelete)
             }
         }
     }
