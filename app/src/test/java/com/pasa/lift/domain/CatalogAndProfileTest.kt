@@ -16,6 +16,13 @@ class CatalogAndProfileTest {
         }
         assertEquals(19, catalog.all().count { it.mandatory })
         assertTrue(catalog.all().all { it.weightStepKg == 1.25 })
+        val listed = CategoryRules.displayOrder.flatMap { category ->
+            CategoryRules.exercisesInPrimaryGroup(catalog.all(), category)
+        }
+        assertEquals(catalog.all().map { it.id }.toSet(), listed.map { it.id }.toSet())
+        assertEquals(listed.size, listed.map { it.id }.toSet().size)
+        assertEquals(ExerciseCategory.POSTERIOR, catalog.require(MandatoryExercises.DEADLIFT_CONVENTIONAL).primaryCategory())
+        assertEquals(ExerciseCategory.POSTERIOR, catalog.require(MandatoryExercises.RDL).primaryCategory())
     }
 
     @Test

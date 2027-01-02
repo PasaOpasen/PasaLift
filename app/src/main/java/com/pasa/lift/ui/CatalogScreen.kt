@@ -5,6 +5,7 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -54,7 +55,11 @@ private data class RecordDraft(
 )
 
 @Composable
-fun CatalogScreen(viewModel: PasaLiftViewModel, modifier: Modifier = Modifier) {
+fun CatalogScreen(
+    viewModel: PasaLiftViewModel,
+    modifier: Modifier = Modifier,
+    focusExerciseId: String? = null,
+) {
     val state = viewModel.state
     var newName by remember { mutableStateOf("") }
     var newPattern by remember { mutableStateOf(MovementPattern.CORE) }
@@ -65,6 +70,22 @@ fun CatalogScreen(viewModel: PasaLiftViewModel, modifier: Modifier = Modifier) {
     val drafts = remember { mutableStateMapOf<String, RecordDraft>() }
     val expanded = remember { mutableStateMapOf<String, Boolean>() }
     val listState = rememberLazyListState()
+    LaunchedEffect(focusExerciseId, state.exercises) {
+        val id = focusExerciseId ?: return@LaunchedEffect
+        expanded[id] = true
+        var index = 1
+        CategoryRules.displayOrder.forEach { category ->
+            val group = CategoryRules.exercisesInPrimaryGroup(state.exercises, category)
+            if (group.isEmpty()) return@forEach
+            index += 1
+            val found = group.indexOfFirst { it.id == id }
+            if (found >= 0) {
+                listState.animateScrollToItem(index + found)
+                return@LaunchedEffect
+            }
+            index += group.size
+        }
+    }
 
     LazyColumn(
         state = listState,
@@ -76,16 +97,13 @@ fun CatalogScreen(viewModel: PasaLiftViewModel, modifier: Modifier = Modifier) {
             Text("Здесь можно на глобальном уровне включить доступные для программы упражнения и зафиксировать свои рекорды.")
         }
         CategoryRules.displayOrder.forEach { category ->
-            val group = state.exercises.filter { exercise ->
-                exercise.categories.any { it.category == category } ||
-                    (exercise.categories.isEmpty() && exercise.primaryCategory() == category)
-            }
+            val group = CategoryRules.exercisesInPrimaryGroup(state.exercises, category)
             if (group.isEmpty()) return@forEach
             item(key = "category-${category.name}") {
                 Text(Labels.category(category), style = MaterialTheme.typography.titleMedium)
             }
             group.forEach { exercise ->
-                val itemKey = "${category.name}-${exercise.id}"
+                val itemKey = exercise.id
                 item(key = itemKey) {
                     val estimate = state.snapshot.profile.estimates[exercise.id]
                     val draft = drafts[exercise.id] ?: RecordDraft(
@@ -281,12 +299,19 @@ private fun CatalogExercise(
                 onCheckedChange = { enabled -> onDisabled(!enabled) },
             )
         }
-        OneLineText(CategoryRules.describe(exercise), style = MaterialTheme.typography.bodySmall)
-        if (recordText != null) {
-            OneLineText(recordText, style = MaterialTheme.typography.bodySmall)
-        }
-        if (shownMax != null) {
-            OneLineText("Максимум: ${Labels.formatKg(shownMax)} кг", style = MaterialTheme.typography.bodySmall)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onToggle),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            OneLineText(CategoryRules.describe(exercise), style = MaterialTheme.typography.bodySmall)
+            if (recordText != null) {
+                OneLineText(recordText, style = MaterialTheme.typography.bodySmall)
+            }
+            if (shownMax != null) {
+                OneLineText("Максимум: ${Labels.formatKg(shownMax)} кг", style = MaterialTheme.typography.bodySmall)
+            }
         }
         AnimatedVisibility(
             visible = expanded,

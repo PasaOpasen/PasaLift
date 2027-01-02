@@ -149,8 +149,12 @@ fun ProgramScreen(
             item(key = "empty") {
                 Text("Создайте программу: заполните профиль и каталог, затем нажмите +.")
             }
-            item(key = "empty-create") {
-                CreateIconButton(onClick = onCreateProgram)
+            if (state.canUndo) {
+                item(key = "empty-undo") {
+                    TextButton(onClick = { viewModel.undo() }) {
+                        Text("Отменить", maxLines = 1, softWrap = false)
+                    }
+                }
             }
         } else {
             item(key = "rename") {

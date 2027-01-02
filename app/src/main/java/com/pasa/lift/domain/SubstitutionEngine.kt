@@ -71,8 +71,14 @@ object SubstitutionEngine {
         return SubstitutionOutcome(
             exercise = chosen,
             substitutedFrom = requestedNow,
-            message = "«${requestedNow.name}» заменено на «${chosen.name}».",
+            message = substitutionMessage(requestedNow, chosen, profile),
         )
+    }
+
+    private fun substitutionMessage(from: Exercise, to: Exercise, profile: UserProfile): String {
+        val reason = PredictedMaxRules.missingMaxReason(from, profile)
+            ?: if (from.disabled || from.id in profile.disabledExerciseIds) "выключено" else "сейчас недоступно"
+        return "«${from.name}»: $reason, взято «${to.name}»."
     }
 
     private fun preferredReplacements(

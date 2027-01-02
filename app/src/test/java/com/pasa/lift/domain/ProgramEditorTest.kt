@@ -157,6 +157,18 @@ class ProgramEditorTest {
     }
 
     @Test
+    fun deletedProgramReturnsAfterRestoringPreviousSnapshot() {
+        val engine = PasaLiftEngine(profile = readyProfile())
+        val created = engine.generateProgram("Основная")
+        assertIs<DomainResult.Ok<TrainingProgram>>(created)
+        val before = engine.snapshot()
+        assertIs<DomainResult.Ok<Unit>>(engine.deleteProgram(created.value.id, confirmed = true))
+        assertTrue(engine.programs.isEmpty())
+        engine.load(before)
+        assertEquals(listOf("Основная"), engine.programs.map { it.name })
+    }
+
+    @Test
     fun timeExerciseDoesNotNeedPredictedMax() {
         val catalog = ExerciseCatalog()
         val added = catalog.addCustom("планка", MovementPattern.CORE, TrainingMode.CORE_SKILL, FatigueCost.LOW, WeightAccounting.TIME)

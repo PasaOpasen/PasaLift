@@ -1,5 +1,7 @@
 package com.pasa.lift.ui
 
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -8,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -18,7 +21,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -31,27 +33,35 @@ import com.pasa.lift.domain.ProgramEditorRules
 import com.pasa.lift.domain.ProgramRules
 import com.pasa.lift.domain.UserProfile
 
+class ProgramEditorDraft(profile: UserProfile) {
+    var name by mutableStateOf("")
+    var days by mutableIntStateOf(profile.trainingDaysPerWeek.coerceIn(2, 6))
+    var weeks by mutableIntStateOf(
+        if (ProgramRules.isAllowedWeeks(profile.programWeeks)) {
+            profile.programWeeks
+        } else {
+            ProgramRules.DEFAULT_WEEKS
+        },
+    )
+    var priorities by mutableStateOf(profile.priorityExerciseIds)
+    var excluded by mutableStateOf(emptySet<String>())
+}
+
 @Composable
 fun ProgramEditorScreen(
     viewModel: PasaLiftViewModel,
+    draft: ProgramEditorDraft,
     modifier: Modifier = Modifier,
     onCreated: () -> Unit,
+    onOpenExercise: (String) -> Unit,
 ) {
     val state = viewModel.state
     val profile = state.snapshot.profile
-    var name by remember { mutableStateOf("") }
-    var days by remember { mutableIntStateOf(profile.trainingDaysPerWeek.coerceIn(2, 6)) }
-    var weeks by remember {
-        mutableIntStateOf(
-            if (ProgramRules.isAllowedWeeks(profile.programWeeks)) {
-                profile.programWeeks
-            } else {
-                ProgramRules.DEFAULT_WEEKS
-            },
-        )
-    }
-    var priorities by remember { mutableStateOf(profile.priorityExerciseIds) }
-    var excluded by remember { mutableStateOf(emptySet<String>()) }
+    var name by draft::name
+    var days by draft::days
+    var weeks by draft::weeks
+    var priorities by draft::priorities
+    var excluded by draft::excluded
     val draftProfile = profile.copy(priorityExerciseIds = priorities)
 
     LazyColumn(
@@ -108,35 +118,47 @@ fun ProgramEditorScreen(
             item(key = "priority-${category.name}") {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(Labels.category(category), style = MaterialTheme.typography.titleSmall)
-                    ScrollRow {
-                        group.forEach { exercise ->
-                            val selected = exercise.id in priorities
-                            val included = ProgramEditorRules.canInclude(exercise, profile) && exercise.id !in excluded
-                            val reason = when {
-                                !included && ProgramEditorRules.catalogBlockReason(exercise, profile) != null ->
-                                    ProgramEditorRules.catalogBlockReason(exercise, profile)
-                                !included -> "выключено в программе"
-                                else -> ProfileRules.priorityBlockReason(
-                                    viewModel.currentEngine().catalog,
-                                    draftProfile,
-                                    exercise.id,
-                                )
-                            }
-                            ScrollChip(
-                                selected = selected,
-                                onClick = {
-                                    priorities = if (selected) {
-                                        priorities.filterNot { it == exercise.id }
-                                    } else if (priorities.size < 3) {
-                                        priorities + exercise.id
-                                    } else {
-                                        viewModel.showMessage("Можно выбрать не больше трёх упражнений для развития силы.")
-                                        priorities
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        splitIntoRows(group, 3).forEach { row ->
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                row.forEach { exercise ->
+                                    val selected = exercise.id in priorities
+                                    val included = ProgramEditorRules.canInclude(exercise, profile) && exercise.id !in excluded
+                                    val reason = when {
+                                        !included && ProgramEditorRules.catalogBlockReason(exercise, profile) != null ->
+                                            ProgramEditorRules.catalogBlockReason(exercise, profile)
+                                        !included -> "выключено в программе"
+                                        else -> ProfileRules.priorityBlockReason(
+                                            viewModel.currentEngine().catalog,
+                                            draftProfile,
+                                            exercise.id,
+                                        )
                                     }
-                                },
-                                enabled = selected || (included && reason == null),
-                                label = if (reason == null) exercise.name else "${exercise.name} · $reason",
-                            )
+                                    ScrollChip(
+                                        selected = selected,
+                                        onClick = {
+                                            priorities = if (selected) {
+                                                priorities.filterNot { it == exercise.id }
+                                            } else if (priorities.size < 3) {
+                                                priorities + exercise.id
+                                            } else {
+                                                viewModel.showMessage("Можно выбрать не больше трёх упражнений для развития силы.")
+                                                priorities
+                                            }
+                                        },
+                                        enabled = selected || (included && reason == null),
+                                        label = if (reason == null) exercise.name else "${exercise.name} · $reason",
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -160,6 +182,7 @@ fun ProgramEditorScreen(
                         exercise = exercise,
                         profile = profile,
                         excluded = excluded,
+                        onOpen = { onOpenExercise(exercise.id) },
                         onToggle = { enabled ->
                             excluded = if (enabled) excluded - exercise.id else excluded + exercise.id
                             if (!enabled) {
@@ -214,6 +237,7 @@ private fun EditorExerciseRow(
     exercise: Exercise,
     profile: UserProfile,
     excluded: Set<String>,
+    onOpen: () -> Unit,
     onToggle: (Boolean) -> Unit,
 ) {
     val blockReason = ProgramEditorRules.catalogBlockReason(exercise, profile)
@@ -225,7 +249,11 @@ private fun EditorExerciseRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Column(modifier = Modifier.weight(1f)) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .clickable(onClick = onOpen),
+            ) {
                 OneLineText(exercise.name, style = MaterialTheme.typography.bodyLarge)
                 val detail = when {
                     blockReason != null -> blockReason
@@ -247,8 +275,13 @@ private fun exercisesInCategory(
     exercises: List<Exercise>,
     category: com.pasa.lift.domain.ExerciseCategory,
 ): List<Exercise> {
-    return exercises.filter { exercise ->
-        exercise.categories.any { it.category == category } ||
-            (exercise.categories.isEmpty() && exercise.primaryCategory() == category)
+    return CategoryRules.exercisesInPrimaryGroup(exercises, category)
+}
+
+private fun splitIntoRows(exercises: List<Exercise>, rows: Int): List<List<Exercise>> {
+    if (exercises.isEmpty()) return emptyList()
+    val rowCount = minOf(rows, exercises.size)
+    return List(rowCount) { row ->
+        exercises.filterIndexed { index, _ -> index % rowCount == row }
     }
 }

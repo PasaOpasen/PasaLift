@@ -9,6 +9,10 @@ object CategoryRules {
         ExerciseCategory.OTHER,
     )
 
+    fun exercisesInPrimaryGroup(exercises: List<Exercise>, category: ExerciseCategory): List<Exercise> {
+        return exercises.filter { exercise -> exercise.primaryCategory() == category }
+    }
+
     fun defaultCategory(pattern: MovementPattern): ExerciseCategory = when (pattern) {
         MovementPattern.PRESS -> ExerciseCategory.PRESS
         MovementPattern.VERTICAL_PULL, MovementPattern.HORIZONTAL_PULL -> ExerciseCategory.PULL
