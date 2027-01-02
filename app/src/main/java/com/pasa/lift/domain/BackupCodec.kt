@@ -6,10 +6,11 @@ object BackupCodec {
     private const val HEADER_V3 = "PASALIFT_BACKUP_V3"
     private const val HEADER_V4 = "PASALIFT_BACKUP_V4"
     private const val HEADER_V5 = "PASALIFT_BACKUP_V5"
+    private const val HEADER_V6 = "PASALIFT_BACKUP_V6"
 
     fun encode(snapshot: AppSnapshot): String {
         val lines = mutableListOf<String>()
-        lines += HEADER_V5
+        lines += HEADER_V6
         lines += "days=${snapshot.profile.trainingDaysPerWeek}"
         lines += "programWeeks=${snapshot.profile.programWeeks}"
         lines += "body=${snapshot.profile.bodyWeightKg ?: ""}"
@@ -74,6 +75,10 @@ object BackupCodec {
                 named.currentSessionIndex,
                 named.easierNextWeek,
             ).joinToString("|")
+            lines += "pdays=${named.trainingDaysPerWeek}"
+            lines += "pweeks=${named.programWeeks}"
+            lines += "ppriorities=${named.priorityExerciseIds.joinToString(",")}"
+            lines += "pexcluded=${named.excludedExerciseIds.joinToString(",")}"
             program.weeks.forEach { week ->
                 lines += "week=${week.weekInBlock}|${week.calibrationOnly}|${week.weekNumber}"
                 week.messages.forEach { message ->
@@ -155,7 +160,7 @@ object BackupCodec {
         val header = lines.first()
         require(
             header == HEADER_V1 || header == HEADER_V2 || header == HEADER_V3 ||
-                header == HEADER_V4 || header == HEADER_V5,
+                header == HEADER_V4 || header == HEADER_V5 || header == HEADER_V6,
         )
         val catalog = ExerciseCatalog()
         var days = 3
@@ -342,6 +347,20 @@ object BackupCodec {
                     blockIndex = currentNamed?.blockIndex
                     weekCount = currentNamed?.weekCount ?: ProgramRules.DEFAULT_WEEKS
                 }
+                line.startsWith("pdays=") -> {
+                    currentNamed?.trainingDaysPerWeek = line.removePrefix("pdays=").toInt()
+                }
+                line.startsWith("pweeks=") -> {
+                    currentNamed?.programWeeks = line.removePrefix("pweeks=").toInt()
+                }
+                line.startsWith("ppriorities=") -> {
+                    currentNamed?.priorityExerciseIds =
+                        line.removePrefix("ppriorities=").split(",").filter { it.isNotBlank() }
+                }
+                line.startsWith("pexcluded=") -> {
+                    currentNamed?.excludedExerciseIds =
+                        line.removePrefix("pexcluded=").split(",").filter { it.isNotBlank() }.toSet()
+                }
                 line.startsWith("program=") -> {
                     storedProgram = true
                     val parts = splitFields(line.removePrefix("program="))
@@ -462,7 +481,17 @@ object BackupCodec {
             },
         )
         val programs = when {
-            namedPrograms.isNotEmpty() -> namedPrograms
+            namedPrograms.isNotEmpty() -> namedPrograms.map { program ->
+                program.copy(
+                    trainingDaysPerWeek = if (program.trainingDaysPerWeek in 2..6) {
+                        program.trainingDaysPerWeek
+                    } else {
+                        days
+                    },
+                    programWeeks = ProgramEditorRules.storedWeeks(program),
+                    priorityExerciseIds = program.priorityExerciseIds.ifEmpty { priorities },
+                )
+            }
             storedProgram && weeks.isNotEmpty() -> listOf(
                 TrainingProgram(
                     id = "legacy",
@@ -471,6 +500,9 @@ object BackupCodec {
                     currentWeekIndex = weekIndex,
                     currentSessionIndex = sessionIndex,
                     easierNextWeek = easier,
+                    trainingDaysPerWeek = days,
+                    programWeeks = weekCount.coerceAtLeast(weeks.size),
+                    priorityExerciseIds = priorities,
                 ),
             )
             blockIndex != null -> when (val assembled = WeekAssembler.assembleBlock(catalog, profile, blockIndex ?: 1)) {
@@ -482,6 +514,9 @@ object BackupCodec {
                         currentWeekIndex = weekIndex,
                         currentSessionIndex = sessionIndex,
                         easierNextWeek = easier,
+                        trainingDaysPerWeek = days,
+                        programWeeks = assembled.value.weekCount,
+                        priorityExerciseIds = priorities,
                     ),
                 )
                 is DomainResult.Err -> emptyList()
@@ -582,6 +617,10 @@ object BackupCodec {
         val currentWeekIndex: Int,
         val currentSessionIndex: Int,
         val easierNextWeek: Boolean,
+        var trainingDaysPerWeek: Int = 0,
+        var programWeeks: Int = 0,
+        var priorityExerciseIds: List<String> = emptyList(),
+        var excludedExerciseIds: Set<String> = emptySet(),
         val weeks: MutableList<TrainingWeek> = mutableListOf(),
     ) {
         fun build() = TrainingProgram(
@@ -591,6 +630,10 @@ object BackupCodec {
             currentWeekIndex = currentWeekIndex,
             currentSessionIndex = currentSessionIndex,
             easierNextWeek = easierNextWeek,
+            trainingDaysPerWeek = trainingDaysPerWeek,
+            programWeeks = programWeeks,
+            priorityExerciseIds = priorityExerciseIds,
+            excludedExerciseIds = excludedExerciseIds,
         )
     }
 

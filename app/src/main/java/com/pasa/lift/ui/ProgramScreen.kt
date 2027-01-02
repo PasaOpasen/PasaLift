@@ -2,15 +2,18 @@ package com.pasa.lift.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -18,20 +21,25 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.pasa.lift.domain.CategoryRules
 import com.pasa.lift.domain.DomainResult
 import com.pasa.lift.domain.ExerciseAvailability
 import com.pasa.lift.domain.LoggedExercise
+import com.pasa.lift.domain.PlannedSet
+import com.pasa.lift.domain.ProgramEditorRules
 import com.pasa.lift.domain.LoggedSet
 import com.pasa.lift.domain.PlannedExercise
 import com.pasa.lift.domain.PredictedDailyMax
 import com.pasa.lift.domain.ProgramRules
 import com.pasa.lift.domain.RpeScale
+import com.pasa.lift.domain.SessionProgress
 import com.pasa.lift.domain.SessionSetAdjuster
 import com.pasa.lift.domain.SetCompletion
 import com.pasa.lift.domain.SetKind
@@ -52,19 +60,25 @@ private data class SetDraft(
 )
 
 @Composable
-fun ProgramScreen(viewModel: PasaLiftViewModel, modifier: Modifier = Modifier) {
+fun ProgramScreen(
+    viewModel: PasaLiftViewModel,
+    modifier: Modifier = Modifier,
+    onCreateProgram: () -> Unit = {},
+) {
     val state = viewModel.state
     val programs = state.snapshot.programs
     val active = state.snapshot.activeProgram
     val program = active?.block
     var replaceKey by remember { mutableStateOf<Triple<Int, Int, Int>?>(null) }
-    var createOpen by remember { mutableStateOf(false) }
-    var createName by remember { mutableStateOf("") }
     var renameOpen by remember { mutableStateOf(false) }
     var renameName by remember { mutableStateOf("") }
     var deleteId by remember { mutableStateOf<String?>(null) }
-    var planOpen by remember { mutableStateOf(false) }
     var historyOpen by remember { mutableStateOf(false) }
+    val completedCount = state.snapshot.diary.workouts.count { workout ->
+        workout.completed && (active == null || workout.programId == null || workout.programId == active.id)
+    }
+    val weekExpanded = remember(active?.id, completedCount) { mutableStateMapOf<Int, Boolean>() }
+    val dayExpanded = remember(active?.id, completedCount) { mutableStateMapOf<String, Boolean>() }
     val week = program?.weeks?.getOrNull(state.snapshot.currentWeekIndex) ?: program?.weeks?.firstOrNull()
     val session = week?.sessions?.getOrNull(state.snapshot.currentSessionIndex)
     val storedDraft = state.snapshot.workoutDrafts.firstOrNull { draft ->
@@ -115,10 +129,9 @@ fun ProgramScreen(viewModel: PasaLiftViewModel, modifier: Modifier = Modifier) {
         modifier = modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(12.dp),
+            .padding(8.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Text("Программа", style = MaterialTheme.typography.headlineSmall)
         ScrollRow {
             programs.forEach { item ->
                 ScrollChip(
@@ -127,11 +140,11 @@ fun ProgramScreen(viewModel: PasaLiftViewModel, modifier: Modifier = Modifier) {
                     label = item.name,
                 )
             }
-            CreateIconButton(onClick = { createOpen = true })
+            CreateIconButton(onClick = onCreateProgram)
         }
         if (active == null || program == null) {
-            Text("Создайте программу: сначала заполните профиль, затем укажите имя.")
-            CreateIconButton(onClick = { createOpen = true })
+            Text("Создайте программу: заполните профиль и каталог, затем нажмите +.")
+            CreateIconButton(onClick = onCreateProgram)
         } else {
             ScrollRow {
                 OneLineText(active.name, style = MaterialTheme.typography.titleMedium)
@@ -147,14 +160,40 @@ fun ProgramScreen(viewModel: PasaLiftViewModel, modifier: Modifier = Modifier) {
                     shape = MaterialTheme.shapes.medium,
                 ) {
                     Column(
-                        modifier = Modifier.padding(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.padding(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         Text("Текущая тренировка", style = MaterialTheme.typography.titleMedium)
                         Text("День: ${Labels.weekday(session.weekday)}", style = MaterialTheme.typography.titleSmall)
-                        session.exercises.forEach { exercise ->
+                        session.exercises.forEachIndexed { exerciseIndex, exercise ->
                             val catalogExercise = state.exercises.firstOrNull { it.id == exercise.exerciseId }
-                            Text(exercise.name, style = MaterialTheme.typography.titleSmall)
+                            ScrollRow {
+                                OneLineText(exercise.name, style = MaterialTheme.typography.titleSmall)
+                                MoveUpIconButton(
+                                    enabled = exerciseIndex > 0,
+                                    onClick = {
+                                        persistDraft()
+                                        viewModel.moveExercise(
+                                            state.snapshot.currentWeekIndex,
+                                            state.snapshot.currentSessionIndex,
+                                            exerciseIndex,
+                                            -1,
+                                        )
+                                    },
+                                )
+                                MoveDownIconButton(
+                                    enabled = exerciseIndex < session.exercises.lastIndex,
+                                    onClick = {
+                                        persistDraft()
+                                        viewModel.moveExercise(
+                                            state.snapshot.currentWeekIndex,
+                                            state.snapshot.currentSessionIndex,
+                                            exerciseIndex,
+                                            1,
+                                        )
+                                    },
+                                )
+                            }
                             catalogExercise?.let { OneLineText(CategoryRules.describe(it), style = MaterialTheme.typography.bodySmall) }
                             OneLineText("отдых ${Labels.rest(exercise.rest.prescribedSeconds)}", style = MaterialTheme.typography.bodySmall)
                             val sets = drafts[exercise.exerciseId].orEmpty()
@@ -229,10 +268,19 @@ fun ProgramScreen(viewModel: PasaLiftViewModel, modifier: Modifier = Modifier) {
                             singleLine = true,
                         )
                         val extraExercise = state.exercises.firstOrNull { it.name.equals(extraName.trim(), ignoreCase = true) }
-                        ScrollRow {
-                            WeightInputField(extraWeight) { extraWeight = it }
-                            RepsPickerButton(extraReps) { extraReps = it }
-                            RpePickerButton(extraRpe) { extraRpe = it ?: RpeScale.DEFAULT }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Spacer(Modifier.width(SetCheckWidth))
+                            Box(Modifier.width(SetKindWidth), contentAlignment = Alignment.CenterStart) {
+                                OneLineText("вне плана", style = MaterialTheme.typography.bodySmall)
+                            }
+                            CompactWeightInputField(extraWeight) { extraWeight = it }
+                            RepsPickerButton(extraReps, compact = true) { extraReps = it }
+                            RpePickerButton(extraRpe, compact = true) { extraRpe = it ?: RpeScale.DEFAULT }
+                            Spacer(Modifier.width(SetDeleteWidth))
                         }
                         Button(onClick = {
                             if (WeightMath.validateInputKg(extraWeight) is DomainResult.Err) {
@@ -308,24 +356,25 @@ fun ProgramScreen(viewModel: PasaLiftViewModel, modifier: Modifier = Modifier) {
                     }
                 }
             }
-            ScrollRow {
-                ExpandIconButton(expanded = planOpen, onClick = { planOpen = !planOpen })
-                OneLineText(if (planOpen) "Скрыть всю программу" else "Показать всю программу")
-            }
-            if (planOpen) {
-                Text("Вся программа: ${program.weeks.size} нед. Каждая ${ProgramRules.DELOAD_EVERY}-я неделя легче.")
-                program.weeks.forEachIndexed { weekIndex, item ->
-                    WeekBlock(
-                        viewModel = viewModel,
-                        state = state,
-                        weekIndex = weekIndex,
-                        week = item,
-                        current = weekIndex == state.snapshot.currentWeekIndex,
-                        currentSessionIndex = state.snapshot.currentSessionIndex,
-                        replaceKey = replaceKey,
-                        onReplaceKey = { replaceKey = it },
-                    )
-                }
+            Text("Вся программа: ${program.weeks.size} нед. Каждая ${ProgramRules.DELOAD_EVERY}-я неделя легче.")
+            program.weeks.forEachIndexed { weekIndex, item ->
+                val weekCompleted = SessionProgress.isWeekCompleted(active, state.snapshot.diary, weekIndex)
+                val weekOpen = ProgramPlanReveal.weekOpen(weekExpanded[weekIndex], weekCompleted)
+                WeekBlock(
+                    viewModel = viewModel,
+                    state = state,
+                    weekIndex = weekIndex,
+                    week = item,
+                    current = weekIndex == state.snapshot.currentWeekIndex,
+                    currentSessionIndex = state.snapshot.currentSessionIndex,
+                    completed = weekCompleted,
+                    expanded = weekOpen,
+                    onToggleWeek = { weekExpanded[weekIndex] = !weekOpen },
+                    dayExpanded = dayExpanded,
+                    programId = active.id,
+                    replaceKey = replaceKey,
+                    onReplaceKey = { replaceKey = it },
+                )
             }
             DeleteIconButton(onClick = { deleteId = active.id })
         }
@@ -347,20 +396,6 @@ fun ProgramScreen(viewModel: PasaLiftViewModel, modifier: Modifier = Modifier) {
         }
     }
 
-    if (createOpen) {
-        NameDialog(
-            title = "Новая программа",
-            value = createName,
-            confirm = "Создать",
-            onValue = { createName = it },
-            onDismiss = { createOpen = false },
-            onConfirm = {
-                viewModel.generateProgram(createName)
-                createOpen = false
-                createName = ""
-            },
-        )
-    }
     if (renameOpen && active != null) {
         NameDialog(
             title = "Переименовать программу",
@@ -424,21 +459,39 @@ private fun WeekBlock(
     week: TrainingWeek,
     current: Boolean,
     currentSessionIndex: Int,
+    completed: Boolean,
+    expanded: Boolean,
+    onToggleWeek: () -> Unit,
+    dayExpanded: MutableMap<String, Boolean>,
+    programId: String,
     replaceKey: Triple<Int, Int, Int>?,
     onReplaceKey: (Triple<Int, Int, Int>?) -> Unit,
 ) {
     val title = buildString {
         append("Неделя ${week.weekNumber}")
         if (current) append(" · текущая")
+        if (completed) append(" · выполнена")
         if (ProgramRules.isDeloadWeek(week.weekNumber)) append(" · легче")
     }
-    Text(title, style = MaterialTheme.typography.titleMedium)
+    ScrollRow {
+        ExpandIconButton(expanded = expanded, onClick = onToggleWeek)
+        OneLineText(title, style = MaterialTheme.typography.titleMedium)
+    }
+    if (!expanded) return
     if (week.calibrationOnly) {
         Text("Пока нет личного рекорда приоритетов, неделя собрана как калибровочная.")
     }
     week.messages.forEach { Text(it, color = MaterialTheme.colorScheme.secondary) }
     week.sessions.forEachIndexed { sessionIndex, session ->
         val currentDay = current && sessionIndex == currentSessionIndex
+        val completedDay = SessionProgress.isCompleted(
+            diary = state.snapshot.diary,
+            programId = programId,
+            weekIndex = weekIndex,
+            sessionIndex = sessionIndex,
+        )
+        val dayKey = "$weekIndex-$sessionIndex"
+        val dayOpen = ProgramPlanReveal.dayOpen(dayExpanded[dayKey], completedDay)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -453,14 +506,23 @@ private fun WeekBlock(
                 ),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            Text(
-                buildString {
-                    append("День ${sessionIndex + 1} · ${Labels.weekday(session.weekday)}")
-                    if (currentDay) append(" · текущий")
-                },
-                style = MaterialTheme.typography.titleSmall,
-            )
-            if (current) {
+            ScrollRow {
+                ExpandIconButton(
+                    expanded = dayOpen,
+                    onClick = { dayExpanded[dayKey] = !dayOpen },
+                )
+                OneLineText(
+                    buildString {
+                        append("День ${sessionIndex + 1} · ${Labels.weekday(session.weekday)}")
+                        if (currentDay) append(" · текущий")
+                        if (completedDay) append(" · выполнен")
+                    },
+                    style = MaterialTheme.typography.titleSmall,
+                )
+            }
+            if (!dayOpen) return@Column
+            val editable = !completedDay
+            if (editable) {
                 ScrollRow {
                     Labels.weekdays.forEachIndexed { weekday, label ->
                         ScrollChip(
@@ -481,7 +543,9 @@ private fun WeekBlock(
                     exerciseIndex = exerciseIndex,
                     exercise = exercise,
                     groups = source?.let(CategoryRules::describe).orEmpty(),
-                    editable = current,
+                    editable = editable,
+                    canMoveUp = exerciseIndex > 0,
+                    canMoveDown = exerciseIndex < session.exercises.lastIndex,
                     replaceKey = replaceKey,
                     onReplaceKey = onReplaceKey,
                 )
@@ -500,23 +564,34 @@ private fun ProgramExercise(
     exercise: PlannedExercise,
     groups: String,
     editable: Boolean,
+    canMoveUp: Boolean,
+    canMoveDown: Boolean,
     replaceKey: Triple<Int, Int, Int>?,
     onReplaceKey: (Triple<Int, Int, Int>?) -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.fillMaxWidth()) {
-        Text(exercise.name, style = MaterialTheme.typography.titleSmall)
+        ScrollRow {
+            OneLineText(exercise.name, style = MaterialTheme.typography.titleSmall)
+            if (editable) {
+                MoveUpIconButton(
+                    enabled = canMoveUp,
+                    onClick = { viewModel.moveExercise(weekIndex, sessionIndex, exerciseIndex, -1) },
+                )
+                MoveDownIconButton(
+                    enabled = canMoveDown,
+                    onClick = { viewModel.moveExercise(weekIndex, sessionIndex, exerciseIndex, 1) },
+                )
+            }
+        }
         if (groups.isNotBlank()) OneLineText(groups, style = MaterialTheme.typography.bodySmall)
         OneLineText("${Labels.role(exercise.role)} · ${Labels.mode(exercise.mode)} · отдых ${Labels.rest(exercise.rest.prescribedSeconds)}")
         exercise.substitutedFromName?.let { OneLineText("Замена вместо «$it»") }
         exercise.sets.forEachIndexed { setIndex, set ->
-            ScrollRow {
-                OneLineText(Labels.plannedSet(set), modifier = Modifier.weight(1f, fill = false))
-                if (editable) {
-                    TextButton(onClick = { viewModel.removeSet(weekIndex, sessionIndex, exerciseIndex, setIndex) }) {
-                        Text("Убрать", maxLines = 1, softWrap = false)
-                    }
-                }
-            }
+            PlannedSetRow(
+                set = set,
+                editable = editable,
+                onRemove = { viewModel.removeSet(weekIndex, sessionIndex, exerciseIndex, setIndex) },
+            )
         }
         if (editable) {
             TextButton(onClick = { onReplaceKey(Triple(weekIndex, sessionIndex, exerciseIndex)) }) {
@@ -527,7 +602,8 @@ private fun ProgramExercise(
             ScrollRow {
                 state.exercises.filter {
                     it.pattern == exercise.pattern &&
-                        ExerciseAvailability.isAvailable(it, state.snapshot.profile)
+                        ExerciseAvailability.isAvailable(it, viewModel.currentEngine().generationProfile()) &&
+                        ProgramEditorRules.canInclude(it, state.snapshot.profile)
                 }.forEach { candidate ->
                     TextButton(onClick = {
                         viewModel.replaceExercise(weekIndex, sessionIndex, exerciseIndex, candidate.id)
@@ -546,31 +622,80 @@ private fun DiarySetRow(
     onToggle: (Boolean) -> Unit,
     onDelete: () -> Unit,
 ) {
-    ScrollRow {
-        Checkbox(checked = draft.completed, onCheckedChange = onToggle)
-        OneLineText(Labels.setKind(draft.kind))
-        WeightInputField(
-            value = draft.weightText,
-            enabled = !draft.completed,
-            onValue = { onChange(draft.copy(weightText = it, adjustedHint = null)) },
-        )
-        RepsPickerButton(
-            reps = draft.reps,
-            enabled = !draft.completed,
-            onSelect = { onChange(draft.copy(reps = it, adjustedHint = null)) },
-        )
-        if (draft.kind != SetKind.WARMUP) {
-            RpePickerButton(
-                rpe = draft.rpe,
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.width(SetCheckWidth), contentAlignment = Alignment.Center) {
+                CompactCheckbox(checked = draft.completed, onCheckedChange = onToggle)
+            }
+            Box(Modifier.width(SetKindWidth), contentAlignment = Alignment.CenterStart) {
+                OneLineText(Labels.setKind(draft.kind), style = MaterialTheme.typography.bodySmall)
+            }
+            CompactWeightInputField(
+                value = draft.weightText,
                 enabled = !draft.completed,
-                allowClear = draft.kind != SetKind.TOP && draft.kind != SetKind.CALIBRATION,
-                targetRpe = draft.targetRpe,
-                onSelect = { onChange(draft.copy(rpe = it)) },
+                onValue = { onChange(draft.copy(weightText = it, adjustedHint = null)) },
             )
+            RepsPickerButton(
+                reps = draft.reps,
+                enabled = !draft.completed,
+                compact = true,
+                onSelect = { onChange(draft.copy(reps = it, adjustedHint = null)) },
+            )
+            Box(Modifier.width(SetRpeWidth), contentAlignment = Alignment.CenterStart) {
+                if (draft.kind != SetKind.WARMUP) {
+                    RpePickerButton(
+                        rpe = draft.rpe,
+                        enabled = !draft.completed,
+                        allowClear = draft.kind != SetKind.TOP && draft.kind != SetKind.CALIBRATION,
+                        targetRpe = draft.targetRpe,
+                        compact = true,
+                        onSelect = { onChange(draft.copy(rpe = it)) },
+                    )
+                }
+            }
+            Box(Modifier.width(SetDeleteWidth), contentAlignment = Alignment.Center) {
+                if (!draft.completed) {
+                    DeleteIconButton(onClick = onDelete, compact = true)
+                }
+            }
         }
         draft.adjustedHint?.let { OneLineText(it, style = MaterialTheme.typography.bodySmall) }
-        if (!draft.completed) {
-            DeleteIconButton(onClick = onDelete)
+    }
+}
+
+@Composable
+private fun PlannedSetRow(
+    set: PlannedSet,
+    editable: Boolean,
+    onRemove: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.width(SetKindWidth), contentAlignment = Alignment.CenterStart) {
+            OneLineText(Labels.setKind(set.kind), style = MaterialTheme.typography.bodySmall)
+        }
+        Box(Modifier.width(SetRepsWidth), contentAlignment = Alignment.CenterStart) {
+            OneLineText(Labels.plannedReps(set), style = MaterialTheme.typography.bodySmall)
+        }
+        Box(Modifier.width(CompactWeightFieldWidth), contentAlignment = Alignment.CenterStart) {
+            OneLineText(Labels.plannedWeight(set), style = MaterialTheme.typography.bodySmall)
+        }
+        Box(Modifier.width(SetRpeWidth), contentAlignment = Alignment.CenterStart) {
+            OneLineText(Labels.plannedRpe(set), style = MaterialTheme.typography.bodySmall)
+        }
+        Box(Modifier.width(SetRemoveWidth), contentAlignment = Alignment.CenterStart) {
+            if (editable) {
+                TextButton(onClick = onRemove) {
+                    Text("Убрать", maxLines = 1, softWrap = false)
+                }
+            }
         }
     }
 }

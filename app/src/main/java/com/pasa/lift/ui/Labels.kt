@@ -78,16 +78,27 @@ object Labels {
     }
 
     fun plannedSet(set: PlannedSet): String {
-        val parts = mutableListOf(setKind(set.kind))
-        set.reps?.let { parts += "$it повт." }
-        if (set.repsMin != null && set.repsMax != null && set.reps == null) {
-            parts += "${set.repsMin}–${set.repsMax} повт."
+        val parts = mutableListOf(setKind(set.kind), plannedReps(set), plannedWeight(set), plannedRpe(set))
+        return parts.filter { it.isNotBlank() }.joinToString(" · ")
+    }
+
+    fun plannedReps(set: PlannedSet): String {
+        set.reps?.let { return "$it" }
+        if (set.repsMin != null && set.repsMax != null) {
+            return "${set.repsMin}–${set.repsMax}"
         }
-        set.weightKg?.let { parts += "${formatKg(it)} кг" }
-        set.addedWeightKg?.let { parts += "+${formatKg(it)} кг" }
-        set.targetRpe?.let { parts += "RPE ${formatRpe(it)}" }
-        set.durationSeconds?.let { parts += "$it с" }
-        return parts.joinToString(" · ")
+        set.durationSeconds?.let { return "$it с" }
+        return ""
+    }
+
+    fun plannedWeight(set: PlannedSet): String {
+        set.addedWeightKg?.let { return "+${formatKg(it)}" }
+        set.weightKg?.let { return formatKg(it) }
+        return ""
+    }
+
+    fun plannedRpe(set: PlannedSet): String {
+        return set.targetRpe?.let { "RPE ${formatRpe(it)}" }.orEmpty()
     }
 
     fun rest(seconds: Int): String {
@@ -105,5 +116,14 @@ object Labels {
 
     fun formatRpe(value: Double): String {
         return if (value == value.toInt().toDouble()) value.toInt().toString() else value.toString().replace('.', ',')
+    }
+
+    fun rpeButton(rpe: Double?, targetRpe: Double?, compact: Boolean): String {
+        return when {
+            rpe != null -> "RPE ${formatRpe(rpe)}"
+            targetRpe != null && compact -> "цель RPE ${formatRpe(targetRpe)}"
+            targetRpe != null -> "RPE · цель ${formatRpe(targetRpe)}"
+            else -> "RPE"
+        }
     }
 }

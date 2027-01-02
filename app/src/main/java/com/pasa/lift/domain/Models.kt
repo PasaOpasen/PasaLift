@@ -223,6 +223,10 @@ data class TrainingProgram(
     val currentWeekIndex: Int = 0,
     val currentSessionIndex: Int = 0,
     val easierNextWeek: Boolean = false,
+    val trainingDaysPerWeek: Int = 3,
+    val programWeeks: Int = ProgramRules.DEFAULT_WEEKS,
+    val priorityExerciseIds: List<String> = emptyList(),
+    val excludedExerciseIds: Set<String> = emptySet(),
 )
 
 data class WorkoutDraft(
@@ -401,6 +405,95 @@ object RpeScale {
     }
 
     private fun formatFallback(rpe: Double): String = "RPE $rpe"
+}
+
+object PredictedMaxRules {
+    fun needsPredictedMax(exercise: Exercise): Boolean {
+        return exercise.accounting != WeightAccounting.TIME
+    }
+
+    fun predictedMaxKg(exercise: Exercise, profile: UserProfile): Double? {
+        return profile.estimates[exercise.id]?.predictedMaxKg
+    }
+
+    fun missingMaxReason(exercise: Exercise, profile: UserProfile): String? {
+        if (!needsPredictedMax(exercise)) return null
+        if (
+            (exercise.accounting == WeightAccounting.BODYWEIGHT_PLUS_LOAD ||
+                exercise.accounting == WeightAccounting.BODYWEIGHT_ONLY) &&
+            (profile.bodyWeightKg == null || profile.bodyWeightKg <= 0.0)
+        ) {
+            return "нужен вес тела"
+        }
+        if (predictedMaxKg(exercise, profile) == null) {
+            return "нет максимума"
+        }
+        return null
+    }
+}
+
+object ProgramEditorRules {
+    fun catalogBlockReason(exercise: Exercise, profile: UserProfile): String? {
+        if (exercise.disabled || exercise.id in profile.disabledExerciseIds) {
+            return "выключено в каталоге"
+        }
+        return PredictedMaxRules.missingMaxReason(exercise, profile)
+    }
+
+    fun canInclude(exercise: Exercise, profile: UserProfile): Boolean {
+        return catalogBlockReason(exercise, profile) == null
+    }
+
+    fun unavailableExerciseIds(catalog: ExerciseCatalog, profile: UserProfile): Set<String> {
+        return catalog.withProfile(profile)
+            .filterNot { canInclude(it, profile) }
+            .map { it.id }
+            .toSet()
+    }
+
+    fun generationProfile(
+        catalog: ExerciseCatalog,
+        profile: UserProfile,
+        days: Int,
+        weeks: Int,
+        priorityIds: List<String>,
+        excludedExerciseIds: Set<String>,
+    ): UserProfile {
+        val blocked = unavailableExerciseIds(catalog, profile)
+        return profile.copy(
+            trainingDaysPerWeek = days,
+            programWeeks = weeks,
+            priorityExerciseIds = priorityIds,
+            disabledExerciseIds = profile.disabledExerciseIds + excludedExerciseIds + blocked,
+        )
+    }
+
+    fun profileForProgram(
+        catalog: ExerciseCatalog,
+        profile: UserProfile,
+        program: TrainingProgram,
+    ): UserProfile {
+        return generationProfile(
+            catalog = catalog,
+            profile = profile,
+            days = program.trainingDaysPerWeek,
+            weeks = storedWeeks(program, profile.programWeeks),
+            priorityIds = program.priorityExerciseIds.ifEmpty { profile.priorityExerciseIds },
+            excludedExerciseIds = program.excludedExerciseIds,
+        )
+    }
+
+    fun storedWeeks(program: TrainingProgram, fallback: Int = ProgramRules.DEFAULT_WEEKS): Int {
+        val stored = program.programWeeks
+        val blockWeeks = program.block.weekCount
+        return when {
+            ProgramRules.isAllowedWeeks(stored) && stored == blockWeeks -> stored
+            ProgramRules.isAllowedWeeks(blockWeeks) -> blockWeeks
+            ProgramRules.isAllowedWeeks(stored) -> stored
+            ProgramRules.isAllowedWeeks(fallback) -> fallback
+            else -> ProgramRules.DEFAULT_WEEKS
+        }
+    }
 }
 
 object ProgramRules {

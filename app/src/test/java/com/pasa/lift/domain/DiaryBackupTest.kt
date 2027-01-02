@@ -137,13 +137,28 @@ class DiaryBackupTest {
         val week = engine.currentWeek()!!
         val session = week.sessions.first()
         val exercise = session.exercises.first()
-        engine.removeSet(0, 0, exercise.sets.lastIndex)
+        engine.removeSet(0, 0, 0, exercise.sets.lastIndex)
         val encoded = BackupCodec.encode(engine.snapshot())
         val restored = BackupCodec.decode(encoded, engine.snapshot())
         assertIs<DomainResult.Ok<AppSnapshot>>(restored)
         val restoredSets = restored.value.program!!.weeks.first().sessions.first().exercises.first().sets.size
         assertEquals(engine.currentWeek()!!.sessions.first().exercises.first().sets.size, restoredSets)
         assertTrue(restoredSets < exercise.sets.size)
+    }
+
+    @Test
+    fun backupKeepsReorderedExercises() {
+        val engine = readyEngine()
+        val before = engine.currentWeek()!!.sessions.first().exercises.map { it.exerciseId }
+        assertTrue(before.size >= 2)
+        engine.moveExercise(0, 0, 0, 1)
+        val moved = engine.currentWeek()!!.sessions.first().exercises.map { it.exerciseId }
+        assertEquals(before[1], moved[0])
+        assertEquals(before[0], moved[1])
+        val restored = BackupCodec.decode(BackupCodec.encode(engine.snapshot()), engine.snapshot())
+        assertIs<DomainResult.Ok<AppSnapshot>>(restored)
+        val restoredOrder = restored.value.program!!.weeks.first().sessions.first().exercises.map { it.exerciseId }
+        assertEquals(moved, restoredOrder)
     }
 
     @Test

@@ -149,27 +149,34 @@ class CatalogAndProfileTest {
     @Test
     fun strengthPrioritiesMustComeFromDifferentGroups() {
         val catalog = ExerciseCatalog()
+        val estimates = MandatoryExercises.all().associate { it.id to LiftEstimate(it.id, 150.0) }
         val sameGroup = ProfileRules.setPriorities(
             catalog,
-            UserProfile(),
+            UserProfile(bodyWeightKg = 80.0, estimates = estimates),
             listOf(MandatoryExercises.SQUAT_LOW_BAR, MandatoryExercises.SQUAT_HIGH_BAR),
         )
         assertIs<DomainResult.Err>(sameGroup)
         val different = ProfileRules.setPriorities(
             catalog,
-            UserProfile(),
+            UserProfile(bodyWeightKg = 80.0, estimates = estimates),
             listOf(MandatoryExercises.SQUAT_LOW_BAR, MandatoryExercises.BENCH, MandatoryExercises.DEADLIFT_CONVENTIONAL),
         )
         assertIs<DomainResult.Ok<UserProfile>>(different)
-        assertEquals("выключено", ProfileRules.priorityBlockReason(catalog, disabledProfile(), MandatoryExercises.SQUAT_LOW_BAR))
-        val withBench = UserProfile(priorityExerciseIds = listOf(MandatoryExercises.BENCH))
+        assertEquals("выключено в каталоге", ProfileRules.priorityBlockReason(catalog, disabledProfile(), MandatoryExercises.SQUAT_LOW_BAR))
+        val withBench = UserProfile(
+            bodyWeightKg = 80.0,
+            priorityExerciseIds = listOf(MandatoryExercises.BENCH),
+            estimates = estimates,
+        )
         assertEquals("другая группа", ProfileRules.priorityBlockReason(catalog, withBench, MandatoryExercises.DIPS))
         val three = UserProfile(
+            bodyWeightKg = 80.0,
             priorityExerciseIds = listOf(
                 MandatoryExercises.SQUAT_LOW_BAR,
                 MandatoryExercises.BENCH,
                 MandatoryExercises.DEADLIFT_CONVENTIONAL,
             ),
+            estimates = estimates,
         )
         assertEquals("уже выбрано 3", ProfileRules.priorityBlockReason(catalog, three, MandatoryExercises.PULLUP_PRONATED))
     }

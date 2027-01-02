@@ -99,14 +99,43 @@ object WeekAssembler {
         return DomainResult.Ok(week, week.messages)
     }
 
-    fun recheckAfterEdit(week: TrainingWeek, catalog: ExerciseCatalog? = null): TrainingWeek {
-        val sorted = week.copy(
-            sessions = week.sessions.map { session ->
-                session.copy(exercises = sortByHeaviness(session.exercises, catalog))
-            },
-        )
-        val report = ConstraintChecker.check(sorted, catalog)
-        return sorted.copy(messages = (sorted.messages + report.violations).distinct())
+    fun recheckAfterEdit(
+        week: TrainingWeek,
+        catalog: ExerciseCatalog? = null,
+        preserveOrder: Boolean = false,
+    ): TrainingWeek {
+        val checked = if (preserveOrder) {
+            week
+        } else {
+            week.copy(
+                sessions = week.sessions.map { session ->
+                    session.copy(exercises = sortByHeaviness(session.exercises, catalog))
+                },
+            )
+        }
+        val report = ConstraintChecker.check(checked, catalog)
+        return checked.copy(messages = (checked.messages + report.violations).distinct())
+    }
+
+    fun moveExercise(
+        week: TrainingWeek,
+        sessionIndex: Int,
+        exerciseIndex: Int,
+        direction: Int,
+        catalog: ExerciseCatalog? = null,
+    ): DomainResult<TrainingWeek> {
+        val session = week.sessions.getOrNull(sessionIndex) ?: return DomainResult.Err("День не найден.")
+        if (exerciseIndex !in session.exercises.indices) return DomainResult.Err("Упражнение не найдено.")
+        val target = exerciseIndex + direction
+        if (target !in session.exercises.indices) {
+            return DomainResult.Err("Упражнение уже стоит с краю.")
+        }
+        val exercises = session.exercises.toMutableList()
+        val moved = exercises.removeAt(exerciseIndex)
+        exercises.add(target, moved)
+        val sessions = week.sessions.toMutableList()
+        sessions[sessionIndex] = session.copy(exercises = exercises)
+        return DomainResult.Ok(recheckAfterEdit(week.copy(sessions = sessions), catalog, preserveOrder = true))
     }
 
     fun replaceExercise(
@@ -138,7 +167,7 @@ object WeekAssembler {
         val exercises = session.exercises.toMutableList()
         exercises[exerciseIndex] = planned
         updatedSessions[sessionIndex] = session.copy(exercises = exercises)
-        return DomainResult.Ok(recheckAfterEdit(week.copy(sessions = updatedSessions), catalog))
+        return DomainResult.Ok(recheckAfterEdit(week.copy(sessions = updatedSessions), catalog, preserveOrder = true))
     }
 
     fun removeSet(
@@ -156,7 +185,7 @@ object WeekAssembler {
         exercises[exerciseIndex] = exercise.copy(sets = sets)
         val sessions = week.sessions.toMutableList()
         sessions[sessionIndex] = session.copy(exercises = exercises)
-        return DomainResult.Ok(recheckAfterEdit(week.copy(sessions = sessions), catalog))
+        return DomainResult.Ok(recheckAfterEdit(week.copy(sessions = sessions), catalog, preserveOrder = true))
     }
 
     fun shiftDay(week: TrainingWeek, sessionIndex: Int, newWeekday: Int, catalog: ExerciseCatalog? = null): DomainResult<TrainingWeek> {
@@ -164,7 +193,7 @@ object WeekAssembler {
         val session = week.sessions.getOrNull(sessionIndex) ?: return DomainResult.Err("День не найден.")
         val sessions = week.sessions.toMutableList()
         sessions[sessionIndex] = session.copy(weekday = newWeekday)
-        return DomainResult.Ok(recheckAfterEdit(week.copy(sessions = sessions.sortedBy { it.weekday }), catalog))
+        return DomainResult.Ok(recheckAfterEdit(week.copy(sessions = sessions.sortedBy { it.weekday }), catalog, preserveOrder = true))
     }
 
     private fun overlayPriorities(

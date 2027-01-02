@@ -76,6 +76,9 @@ object ProfileRules {
             if (exercise.disabled) {
                 return DomainResult.Err("Выключенное упражнение нельзя сделать приоритетом.")
             }
+            ProgramEditorRules.catalogBlockReason(exercise, profile)?.let { reason ->
+                return DomainResult.Err("Упражнение нельзя сделать приоритетом: $reason.")
+            }
             if (exercise.currentMode == TrainingMode.CORE_SKILL) {
                 return DomainResult.Err("Упражнение в режиме «другое» нельзя сделать приоритетом силы.")
             }
@@ -102,7 +105,7 @@ object ProfileRules {
         val resolved = catalog.withProfile(profile)
         val exercise = resolved.firstOrNull { it.id == exerciseId } ?: return "нет в каталоге"
         if (exerciseId in profile.priorityExerciseIds) return null
-        if (exercise.disabled) return "выключено"
+        ProgramEditorRules.catalogBlockReason(exercise, profile)?.let { return it }
         if (exercise.currentMode == TrainingMode.CORE_SKILL) return "режим «другое»"
         if (exercise.pattern == MovementPattern.CORE) return "корпус"
         if (!ModeRules.allows(exercise, TrainingMode.STRENGTH)) return "нельзя в режиме силы"

@@ -19,6 +19,7 @@ import com.pasa.lift.domain.PasaLiftEngine
 import com.pasa.lift.domain.PredictedDailyMax
 import com.pasa.lift.domain.ProfileRules
 import com.pasa.lift.domain.RpeScale
+import com.pasa.lift.domain.SessionProgress
 import com.pasa.lift.domain.SetCompletion
 import com.pasa.lift.domain.SetKind
 import com.pasa.lift.domain.TrainingMode
@@ -154,8 +155,14 @@ class PasaLiftViewModel(
         updateProfile(engine.profile.copy(estimates = estimates), silent = true)
     }
 
-    fun generateProgram(name: String) {
-        when (val result = engine.generateProgram(name)) {
+    fun generateProgram(
+        name: String,
+        days: Int,
+        weeks: Int,
+        priorityIds: List<String>,
+        excludedExerciseIds: Set<String>,
+    ) {
+        when (val result = engine.generateProgram(name, days, weeks, priorityIds, excludedExerciseIds)) {
             is DomainResult.Ok -> {
                 persistAndPublish(result.messages.firstOrNull() ?: "Программа «${result.value.name}» собрана.")
             }
@@ -249,33 +256,28 @@ class PasaLiftViewModel(
     }
 
     fun replaceExercise(weekIndex: Int, sessionIndex: Int, exerciseIndex: Int, replacementId: String) {
-        if (weekIndex != engine.currentWeekIndex) {
-            state = state.copy(message = "Править можно текущую неделю.")
-            return
-        }
-        when (val result = engine.replaceExercise(sessionIndex, exerciseIndex, replacementId)) {
+        when (val result = engine.replaceExercise(weekIndex, sessionIndex, exerciseIndex, replacementId)) {
             is DomainResult.Ok -> persistAndPublish(result.value.messages.lastOrNull() ?: "Упражнение заменено.")
             is DomainResult.Err -> state = state.copy(message = result.message)
         }
     }
 
     fun removeSet(weekIndex: Int, sessionIndex: Int, exerciseIndex: Int, setIndex: Int) {
-        if (weekIndex != engine.currentWeekIndex) {
-            state = state.copy(message = "Править можно текущую неделю.")
-            return
-        }
-        when (val result = engine.removeSet(sessionIndex, exerciseIndex, setIndex)) {
+        when (val result = engine.removeSet(weekIndex, sessionIndex, exerciseIndex, setIndex)) {
             is DomainResult.Ok -> persistAndPublish(result.value.messages.lastOrNull() ?: "Подход убран.")
             is DomainResult.Err -> state = state.copy(message = result.message)
         }
     }
 
-    fun shiftDay(weekIndex: Int, sessionIndex: Int, weekday: Int) {
-        if (weekIndex != engine.currentWeekIndex) {
-            state = state.copy(message = "Править можно текущую неделю.")
-            return
+    fun moveExercise(weekIndex: Int, sessionIndex: Int, exerciseIndex: Int, direction: Int) {
+        when (val result = engine.moveExercise(weekIndex, sessionIndex, exerciseIndex, direction)) {
+            is DomainResult.Ok -> persistAndPublish(result.value.messages.lastOrNull())
+            is DomainResult.Err -> state = state.copy(message = result.message)
         }
-        when (val result = engine.shiftDay(sessionIndex, weekday)) {
+    }
+
+    fun shiftDay(weekIndex: Int, sessionIndex: Int, weekday: Int) {
+        when (val result = engine.shiftDay(weekIndex, sessionIndex, weekday)) {
             is DomainResult.Ok -> persistAndPublish(result.value.messages.lastOrNull() ?: "День сдвинут.")
             is DomainResult.Err -> state = state.copy(message = result.message)
         }
@@ -306,6 +308,21 @@ class PasaLiftViewModel(
         if (strengthTopMissing) {
             state = state.copy(message = "На верхнем подходе силового упражнения нужен RPE.")
             return
+        }
+        val program = engine.snapshot().activeProgram
+        when (
+            val allowed = SessionProgress.canComplete(
+                program = program,
+                diary = engine.diary,
+                weekIndex = engine.currentWeekIndex,
+                sessionIndex = engine.currentSessionIndex,
+            )
+        ) {
+            is DomainResult.Err -> {
+                state = state.copy(message = allowed.message)
+                return
+            }
+            is DomainResult.Ok -> Unit
         }
         val recovered = engine.recordWorkout(
             WorkoutLog(

@@ -151,6 +151,32 @@ class WeekAssemblyTest {
     }
 
     @Test
+    fun exerciseOrderCanMoveInsideSessionAndSurvivesLaterEdit() {
+        val assembled = WeekAssembler.assembleWeek(ExerciseCatalog(), readyProfile(), 1, 1)
+        assertIs<DomainResult.Ok<TrainingWeek>>(assembled)
+        val session = assembled.value.sessions.first()
+        assertTrue(session.exercises.size >= 2)
+        val first = session.exercises[0].exerciseId
+        val second = session.exercises[1].exerciseId
+        val moved = WeekAssembler.moveExercise(assembled.value, 0, 0, 1, ExerciseCatalog())
+        assertIs<DomainResult.Ok<TrainingWeek>>(moved)
+        assertEquals(second, moved.value.sessions.first().exercises[0].exerciseId)
+        assertEquals(first, moved.value.sessions.first().exercises[1].exerciseId)
+        val afterRemove = WeekAssembler.removeSet(
+            moved.value,
+            0,
+            0,
+            moved.value.sessions.first().exercises[0].sets.lastIndex,
+            ExerciseCatalog(),
+        )
+        assertIs<DomainResult.Ok<TrainingWeek>>(afterRemove)
+        assertEquals(second, afterRemove.value.sessions.first().exercises[0].exerciseId)
+        assertEquals(first, afterRemove.value.sessions.first().exercises[1].exerciseId)
+        val edge = WeekAssembler.moveExercise(moved.value, 0, 0, -1, ExerciseCatalog())
+        assertIs<DomainResult.Err>(edge)
+    }
+
+    @Test
     fun calibrationWeekWhenPriorityHasNoMax() {
         val profile = UserProfile(
             trainingDaysPerWeek = 3,

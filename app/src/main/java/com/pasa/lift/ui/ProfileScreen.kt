@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -21,10 +20,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import com.pasa.lift.domain.CategoryRules
-import com.pasa.lift.domain.ProfileRules
-import com.pasa.lift.domain.ProgramRules
-import com.pasa.lift.domain.RpeScale
 
 @Composable
 fun ProfileScreen(viewModel: PasaLiftViewModel, modifier: Modifier = Modifier) {
@@ -53,31 +48,6 @@ fun ProfileScreen(viewModel: PasaLiftViewModel, modifier: Modifier = Modifier) {
             .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Text("Профиль", style = MaterialTheme.typography.headlineSmall)
-        Text("RPE — оценка тяжести подхода от 6 до 10. Чем выше число, тем меньше запас до отказа.")
-        RpeScale.choices().forEach { choice ->
-            OneLineText(RpeScale.display(choice.rpe))
-        }
-        Text("Дни в неделю")
-        ScrollRow {
-            (2..6).forEach { days ->
-                ScrollChip(
-                    selected = profile.trainingDaysPerWeek == days,
-                    onClick = { viewModel.setDays(days) },
-                    label = "$days",
-                )
-            }
-        }
-        Text("Длина новой программы")
-        ScrollRow {
-            ProgramRules.ALLOWED_WEEKS.forEach { weeks ->
-                ScrollChip(
-                    selected = profile.programWeeks == weeks,
-                    onClick = { viewModel.setProgramWeeks(weeks) },
-                    label = "$weeks нед.",
-                )
-            }
-        }
         Text("Вес тела")
         WeightInputField(
             value = body,
@@ -87,35 +57,7 @@ fun ProfileScreen(viewModel: PasaLiftViewModel, modifier: Modifier = Modifier) {
                 viewModel.setBodyWeight(body)
             },
         )
-        Text("Развитие силы: 1, 2 или 3 упражнения из разных групп.")
-        Text("В одной группе можно взять только одно упражнение с высоким влиянием.")
-        CategoryRules.displayOrder.forEach { category ->
-            val group = state.exercises.filter { exercise ->
-                exercise.categories.any { it.category == category } ||
-                    (exercise.categories.isEmpty() && exercise.primaryCategory() == category)
-            }
-            if (group.isEmpty()) return@forEach
-            Text(Labels.category(category), style = MaterialTheme.typography.titleMedium)
-            group.forEach { exercise ->
-                val selected = exercise.id in profile.priorityExerciseIds
-                val reason = ProfileRules.priorityBlockReason(
-                    viewModel.currentEngine().catalog,
-                    profile,
-                    exercise.id,
-                )
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.fillMaxWidth()) {
-                    ScrollRow {
-                        ScrollChip(
-                            selected = selected,
-                            onClick = { viewModel.togglePriority(exercise.id) },
-                            enabled = selected || reason == null,
-                            label = if (reason == null) exercise.name else "${exercise.name} · $reason",
-                        )
-                    }
-                    OneLineText(CategoryRules.describe(exercise), style = MaterialTheme.typography.bodySmall)
-                }
-            }
-        }
+        Text("Длина, дни недели и упражнения для развития силы задаются при создании программы.")
         Button(onClick = { createBackup.launch("PasaLift-backup.txt") }, modifier = Modifier.fillMaxWidth()) {
             Text("Сохранить резервную копию", maxLines = 1, softWrap = false)
         }
