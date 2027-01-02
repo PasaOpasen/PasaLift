@@ -23,6 +23,7 @@ import com.pasa.lift.domain.SessionProgress
 import com.pasa.lift.domain.SetCompletion
 import com.pasa.lift.domain.SetKind
 import com.pasa.lift.domain.TrainingMode
+import com.pasa.lift.domain.UndoHistory
 import com.pasa.lift.domain.UserProfile
 import com.pasa.lift.domain.WeightAccounting
 import com.pasa.lift.domain.WeightMath
@@ -37,12 +38,16 @@ data class LiftUiState(
     val exercises: List<Exercise>,
     val message: String? = null,
     val loaded: Boolean = false,
+    val canUndo: Boolean = false,
+    val revision: Int = 0,
 )
 
 class PasaLiftViewModel(
     private val store: RoomSnapshotStore,
 ) : ViewModel() {
     private val engine = PasaLiftEngine()
+    private val undoHistory = UndoHistory()
+    private var revision = 0
 
     var state by mutableStateOf(
         LiftUiState(
@@ -56,6 +61,7 @@ class PasaLiftViewModel(
         viewModelScope.launch {
             val loaded = withContext(Dispatchers.IO) { store.load() }
             engine.load(loaded)
+            undoHistory.clear()
             if (engine.profile != loaded.profile) {
                 persistAndPublish()
             } else {
@@ -178,26 +184,42 @@ class PasaLiftViewModel(
     }
 
     fun deleteProgram(id: String, confirmed: Boolean) {
+        val before = engine.snapshot()
         when (val result = engine.deleteProgram(id, confirmed)) {
-            is DomainResult.Ok -> persistAndPublish("Программа удалена.")
+            is DomainResult.Ok -> {
+                undoHistory.push(before)
+                persistAndPublish("Программа удалена.")
+            }
             is DomainResult.Err -> state = state.copy(message = result.message)
         }
     }
 
     fun renameProgram(id: String, name: String) {
+        val before = engine.snapshot()
         when (val result = engine.renameProgram(id, name)) {
-            is DomainResult.Ok -> persistAndPublish("Программа переименована.")
+            is DomainResult.Ok -> {
+                undoHistory.push(before)
+                persistAndPublish("Программа переименована.")
+            }
             is DomainResult.Err -> state = state.copy(message = result.message)
         }
     }
 
     fun saveWorkoutDraft(draft: WorkoutDraft) {
+        undoHistory.pushDraft(
+            engine.snapshot(),
+            "${draft.programId}:${draft.weekIndex}:${draft.sessionIndex}",
+        )
         engine.saveWorkoutDraft(draft)
         val snapshot = engine.snapshot()
         viewModelScope.launch {
             withContext(Dispatchers.IO) { store.save(snapshot) }
         }
-        state = state.copy(snapshot = snapshot, exercises = engine.catalog.withProfile(engine.profile))
+        state = state.copy(
+            snapshot = snapshot,
+            exercises = engine.catalog.withProfile(engine.profile),
+            canUndo = undoHistory.canUndo,
+        )
     }
 
     fun setDisabled(exerciseId: String, disabled: Boolean) {
@@ -256,29 +278,45 @@ class PasaLiftViewModel(
     }
 
     fun replaceExercise(weekIndex: Int, sessionIndex: Int, exerciseIndex: Int, replacementId: String) {
+        val before = engine.snapshot()
         when (val result = engine.replaceExercise(weekIndex, sessionIndex, exerciseIndex, replacementId)) {
-            is DomainResult.Ok -> persistAndPublish(result.value.messages.lastOrNull() ?: "Упражнение заменено.")
+            is DomainResult.Ok -> {
+                undoHistory.push(before)
+                persistAndPublish(result.value.messages.lastOrNull() ?: "Упражнение заменено.")
+            }
             is DomainResult.Err -> state = state.copy(message = result.message)
         }
     }
 
     fun removeSet(weekIndex: Int, sessionIndex: Int, exerciseIndex: Int, setIndex: Int) {
+        val before = engine.snapshot()
         when (val result = engine.removeSet(weekIndex, sessionIndex, exerciseIndex, setIndex)) {
-            is DomainResult.Ok -> persistAndPublish(result.value.messages.lastOrNull() ?: "Подход убран.")
+            is DomainResult.Ok -> {
+                undoHistory.push(before)
+                persistAndPublish(result.value.messages.lastOrNull() ?: "Подход убран.")
+            }
             is DomainResult.Err -> state = state.copy(message = result.message)
         }
     }
 
     fun moveExercise(weekIndex: Int, sessionIndex: Int, exerciseIndex: Int, direction: Int) {
+        val before = engine.snapshot()
         when (val result = engine.moveExercise(weekIndex, sessionIndex, exerciseIndex, direction)) {
-            is DomainResult.Ok -> persistAndPublish(result.value.messages.lastOrNull())
+            is DomainResult.Ok -> {
+                undoHistory.push(before)
+                persistAndPublish(result.value.messages.lastOrNull())
+            }
             is DomainResult.Err -> state = state.copy(message = result.message)
         }
     }
 
     fun shiftDay(weekIndex: Int, sessionIndex: Int, weekday: Int) {
+        val before = engine.snapshot()
         when (val result = engine.shiftDay(weekIndex, sessionIndex, weekday)) {
-            is DomainResult.Ok -> persistAndPublish(result.value.messages.lastOrNull() ?: "День сдвинут.")
+            is DomainResult.Ok -> {
+                undoHistory.push(before)
+                persistAndPublish(result.value.messages.lastOrNull() ?: "День сдвинут.")
+            }
             is DomainResult.Err -> state = state.copy(message = result.message)
         }
     }
@@ -324,6 +362,7 @@ class PasaLiftViewModel(
             }
             is DomainResult.Ok -> Unit
         }
+        undoHistory.push(engine.snapshot())
         val recovered = engine.recordWorkout(
             WorkoutLog(
                 id = "w_${System.currentTimeMillis()}",
@@ -339,8 +378,16 @@ class PasaLiftViewModel(
     }
 
     fun missWorkout() {
+        undoHistory.push(engine.snapshot())
         val recovered = engine.missCurrentSession()
         persistAndPublish(recovered.messages.firstOrNull() ?: "Тренировка пропущена.")
+    }
+
+    fun undo() {
+        val previous = undoHistory.pop() ?: return
+        engine.load(previous)
+        revision += 1
+        persistAndPublish("Действие отменено.")
     }
 
     fun exportBackup(): String = BackupCodec.encode(engine.snapshot())
@@ -349,6 +396,7 @@ class PasaLiftViewModel(
         when (val result = BackupCodec.decode(text, engine.snapshot())) {
             is DomainResult.Ok -> {
                 engine.load(result.value)
+                undoHistory.clear()
                 persistAndPublish("Резервная копия восстановлена.")
             }
             is DomainResult.Err -> state = state.copy(message = result.message)
@@ -378,6 +426,8 @@ class PasaLiftViewModel(
             exercises = engine.catalog.withProfile(engine.profile),
             message = message,
             loaded = true,
+            canUndo = undoHistory.canUndo,
+            revision = revision,
         )
     }
 }

@@ -8,10 +8,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
@@ -86,20 +86,23 @@ fun ProgramScreen(
             draft.weekIndex == state.snapshot.currentWeekIndex &&
             draft.sessionIndex == state.snapshot.currentSessionIndex
     }
-    var note by remember(active?.id, state.snapshot.currentWeekIndex, state.snapshot.currentSessionIndex) {
+    var note by remember(active?.id, state.snapshot.currentWeekIndex, state.snapshot.currentSessionIndex, state.revision) {
         mutableStateOf(storedDraft?.note.orEmpty())
     }
-    var drafts by remember(active?.id, session, state.snapshot.currentWeekIndex, state.snapshot.currentSessionIndex) {
+    var drafts by remember(active?.id, session, state.snapshot.currentWeekIndex, state.snapshot.currentSessionIndex, state.revision) {
         mutableStateOf(initialDrafts(session?.exercises.orEmpty(), storedDraft, state.exercises))
     }
-    var extraName by remember(active?.id, state.snapshot.currentWeekIndex, state.snapshot.currentSessionIndex) {
+    var extraName by remember(active?.id, state.snapshot.currentWeekIndex, state.snapshot.currentSessionIndex, state.revision) {
         mutableStateOf(storedDraft?.extraName.orEmpty())
     }
     var extraWeight by remember { mutableStateOf("") }
     var extraReps by remember { mutableStateOf<Int?>(5) }
     var extraRpe by remember { mutableStateOf(RpeScale.DEFAULT) }
-    var extraSets by remember(active?.id, state.snapshot.currentWeekIndex, state.snapshot.currentSessionIndex) {
+    var extraSets by remember(active?.id, state.snapshot.currentWeekIndex, state.snapshot.currentSessionIndex, state.revision) {
         mutableStateOf(storedDraft?.extraSets?.map { it.toDraft(null) }.orEmpty())
+    }
+    var currentWorkoutOpen by remember(active?.id, state.snapshot.currentWeekIndex, state.snapshot.currentSessionIndex) {
+        mutableStateOf(true)
     }
 
     fun persistDraft(
@@ -125,35 +128,47 @@ fun ProgramScreen(
         )
     }
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(8.dp),
+    LazyColumn(
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(8.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        ScrollRow {
-            programs.forEach { item ->
-                ScrollChip(
-                    selected = item.id == active?.id,
-                    onClick = { viewModel.selectProgram(item.id) },
-                    label = item.name,
-                )
+        item(key = "programs") {
+            ScrollRow {
+                programs.forEach { item ->
+                    ScrollChip(
+                        selected = item.id == active?.id,
+                        onClick = { viewModel.selectProgram(item.id) },
+                        label = item.name,
+                    )
+                }
+                CreateIconButton(onClick = onCreateProgram)
             }
-            CreateIconButton(onClick = onCreateProgram)
         }
         if (active == null || program == null) {
-            Text("Создайте программу: заполните профиль и каталог, затем нажмите +.")
-            CreateIconButton(onClick = onCreateProgram)
+            item(key = "empty") {
+                Text("Создайте программу: заполните профиль и каталог, затем нажмите +.")
+            }
+            item(key = "empty-create") {
+                CreateIconButton(onClick = onCreateProgram)
+            }
         } else {
-            ScrollRow {
-                OneLineText(active.name, style = MaterialTheme.typography.titleMedium)
-                TextButton(onClick = {
-                    renameName = active.name
-                    renameOpen = true
-                }) { Text("Переименовать", maxLines = 1, softWrap = false) }
+            item(key = "rename") {
+                ScrollRow {
+                    OneLineText(active.name, style = MaterialTheme.typography.titleMedium)
+                    TextButton(onClick = {
+                        renameName = active.name
+                        renameOpen = true
+                    }) { Text("Переименовать", maxLines = 1, softWrap = false) }
+                    DeleteIconButton(onClick = { deleteId = active.id })
+                    TextButton(
+                        onClick = { viewModel.undo() },
+                        enabled = state.canUndo,
+                    ) { Text("Отменить", maxLines = 1, softWrap = false) }
+                }
             }
             if (session != null) {
+                item(key = "current") {
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     tonalElevation = 2.dp,
@@ -163,7 +178,14 @@ fun ProgramScreen(
                         modifier = Modifier.padding(6.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        Text("Текущая тренировка", style = MaterialTheme.typography.titleMedium)
+                        ScrollRow {
+                            ExpandIconButton(
+                                expanded = currentWorkoutOpen,
+                                onClick = { currentWorkoutOpen = !currentWorkoutOpen },
+                            )
+                            Text("Текущая тренировка", style = MaterialTheme.typography.titleMedium)
+                        }
+                        if (currentWorkoutOpen) {
                         Text("День: ${Labels.weekday(session.weekday)}", style = MaterialTheme.typography.titleSmall)
                         session.exercises.forEachIndexed { exerciseIndex, exercise ->
                             val catalogExercise = state.exercises.firstOrNull { it.id == exercise.exerciseId }
@@ -353,45 +375,56 @@ fun ProgramScreen(
                         Button(onClick = { viewModel.missWorkout() }, modifier = Modifier.fillMaxWidth()) {
                             Text("Пропустить тренировку", maxLines = 1, softWrap = false)
                         }
+                        }
                     }
                 }
+                }
             }
-            Text("Вся программа: ${program.weeks.size} нед. Каждая ${ProgramRules.DELOAD_EVERY}-я неделя легче.")
+            item(key = "plan-title") {
+                Text("Вся программа: ${program.weeks.size} нед. Каждая ${ProgramRules.DELOAD_EVERY}-я неделя легче.")
+            }
             program.weeks.forEachIndexed { weekIndex, item ->
                 val weekCompleted = SessionProgress.isWeekCompleted(active, state.snapshot.diary, weekIndex)
                 val weekOpen = ProgramPlanReveal.weekOpen(weekExpanded[weekIndex], weekCompleted)
-                WeekBlock(
-                    viewModel = viewModel,
-                    state = state,
-                    weekIndex = weekIndex,
-                    week = item,
-                    current = weekIndex == state.snapshot.currentWeekIndex,
-                    currentSessionIndex = state.snapshot.currentSessionIndex,
-                    completed = weekCompleted,
-                    expanded = weekOpen,
-                    onToggleWeek = { weekExpanded[weekIndex] = !weekOpen },
-                    dayExpanded = dayExpanded,
-                    programId = active.id,
-                    replaceKey = replaceKey,
-                    onReplaceKey = { replaceKey = it },
-                )
+                item(key = "week-$weekIndex") {
+                    WeekBlock(
+                        viewModel = viewModel,
+                        state = state,
+                        weekIndex = weekIndex,
+                        week = item,
+                        current = weekIndex == state.snapshot.currentWeekIndex,
+                        currentSessionIndex = state.snapshot.currentSessionIndex,
+                        completed = weekCompleted,
+                        expanded = weekOpen,
+                        onToggleWeek = { weekExpanded[weekIndex] = !weekOpen },
+                        dayExpanded = dayExpanded,
+                        programId = active.id,
+                        replaceKey = replaceKey,
+                        onReplaceKey = { replaceKey = it },
+                    )
+                }
             }
-            DeleteIconButton(onClick = { deleteId = active.id })
         }
-        ScrollRow {
-            ExpandIconButton(expanded = historyOpen, onClick = { historyOpen = !historyOpen })
-            OneLineText(if (historyOpen) "Скрыть историю" else "История")
+        item(key = "history-toggle") {
+            ScrollRow {
+                ExpandIconButton(expanded = historyOpen, onClick = { historyOpen = !historyOpen })
+                OneLineText(if (historyOpen) "Скрыть историю" else "История")
+            }
         }
         if (historyOpen) {
             val history = state.snapshot.diary.workouts.filter {
                 active == null || it.programId == null || it.programId == active.id
             }
             if (history.isEmpty()) {
-                Text("Записей пока нет.")
+                item(key = "history-empty") {
+                    Text("Записей пока нет.")
+                }
             }
             history.asReversed().forEach { workout ->
-                val status = if (workout.completed) "выполнена" else "пропущена"
-                OneLineText("Тренировка $status" + (workout.note?.let { " · $it" } ?: ""))
+                item(key = "history-${workout.id}") {
+                    val status = if (workout.completed) "выполнена" else "пропущена"
+                    OneLineText("Тренировка $status" + (workout.note?.let { " · $it" } ?: ""))
+                }
             }
         }
     }

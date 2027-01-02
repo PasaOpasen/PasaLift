@@ -72,6 +72,9 @@ fun CatalogScreen(viewModel: PasaLiftViewModel, modifier: Modifier = Modifier) {
         contentPadding = PaddingValues(12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
+        item(key = "intro") {
+            Text("Здесь можно на глобальном уровне включить доступные для программы упражнения и зафиксировать свои рекорды.")
+        }
         CategoryRules.displayOrder.forEach { category ->
             val group = state.exercises.filter { exercise ->
                 exercise.categories.any { it.category == category } ||
