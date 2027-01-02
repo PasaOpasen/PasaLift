@@ -137,6 +137,7 @@ fun CatalogScreen(
                             )
                         },
                         onCategories = { categories -> viewModel.updateCustomCategories(exercise.id, categories) },
+                        onProgramReps = { min, max -> viewModel.setProgramReps(exercise.id, min, max) },
                         modifier = Modifier.animateItem(),
                     )
                 }
@@ -254,6 +255,7 @@ private fun CatalogExercise(
     onDelete: () -> Unit,
     onDraft: (RecordDraft) -> Unit,
     onCategories: (List<CategoryLoad>) -> Unit,
+    onProgramReps: (Int, Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val liveMax = liveEstimate(exercise, draft, bodyWeightKg)
@@ -306,6 +308,10 @@ private fun CatalogExercise(
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             OneLineText(CategoryRules.describe(exercise), style = MaterialTheme.typography.bodySmall)
+            OneLineText(
+                "В программе: ${exercise.programRepsMin}–${exercise.programRepsMax} повторов",
+                style = MaterialTheme.typography.bodySmall,
+            )
             if (recordText != null) {
                 OneLineText(recordText, style = MaterialTheme.typography.bodySmall)
             }
@@ -324,6 +330,17 @@ private fun CatalogExercise(
                     allowed = ModeRules.allowedModes(exercise),
                     onSelect = onMode,
                 )
+                Text("Повторы в программе", style = MaterialTheme.typography.bodySmall)
+                ScrollRow {
+                    Text("от", style = MaterialTheme.typography.bodySmall)
+                    RepsPickerButton(exercise.programRepsMin) { min ->
+                        onProgramReps(min, exercise.programRepsMax)
+                    }
+                    Text("до", style = MaterialTheme.typography.bodySmall)
+                    RepsPickerButton(exercise.programRepsMax) { max ->
+                        onProgramReps(exercise.programRepsMin, max)
+                    }
+                }
                 ScrollRow {
                     WeightInputField(draft.weight) { onDraft(draft.copy(weight = it)) }
                     RepsPickerButton(draft.reps) { onDraft(draft.copy(reps = it)) }

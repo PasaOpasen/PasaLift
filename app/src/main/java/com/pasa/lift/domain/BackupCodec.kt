@@ -32,6 +32,9 @@ object BackupCodec {
         snapshot.profile.customCategories.forEach { (id, categories) ->
             lines += "cats=$id:${encodeCategories(categories)}"
         }
+        snapshot.profile.programRepRanges.forEach { (id, range) ->
+            lines += "preps=$id:${range.min}:${range.max}"
+        }
         snapshot.catalog.filterNot { it.mandatory }.forEach { exercise ->
             lines += listOf(
                 "custom",
@@ -42,6 +45,8 @@ object BackupCodec {
                 exercise.fatigueCost.name,
                 exercise.accounting.name,
                 encodeCategories(exercise.categories),
+                exercise.programRepsMin,
+                exercise.programRepsMax,
             ).joinToString("|")
         }
         snapshot.diary.workouts.forEach { workout ->
@@ -176,6 +181,7 @@ object BackupCodec {
         val weights = mutableMapOf<String, Double>()
         val substitutions = mutableListOf<ManualSubstitution>()
         val customCategories = mutableMapOf<String, List<CategoryLoad>>()
+        val programRepRanges = mutableMapOf<String, ProgramRepRange>()
         val workouts = mutableListOf<WorkoutLog>()
         val workoutExercises = mutableMapOf<String, MutableList<LoggedExercise>>()
         var blockIndex: Int? = null
@@ -264,6 +270,13 @@ object BackupCodec {
                     val id = raw.substringBefore(":")
                     customCategories[id] = decodeCategories(raw.substringAfter(":", ""))
                 }
+                line.startsWith("preps=") -> {
+                    val parts = line.removePrefix("preps=").split(":")
+                    val range = ProgramReps.sanitize(parts.getOrNull(1)?.toIntOrNull() ?: 0, parts.getOrNull(2)?.toIntOrNull() ?: 0)
+                    if (parts.isNotEmpty() && range != null) {
+                        programRepRanges[parts[0]] = range
+                    }
+                }
                 line.startsWith("custom|") -> {
                     val parts = splitFields(line)
                     val restored = if (parts.size >= 8 && parts[4] in TrainingMode.entries.map { it.name }) {
@@ -278,6 +291,10 @@ object BackupCodec {
                                 accounting = WeightAccounting.valueOf(parts[6]),
                                 mandatory = false,
                                 categories = decodeCategories(parts.getOrNull(7).orEmpty()),
+                                programRepsMin = parts.getOrNull(8)?.toIntOrNull()
+                                    ?: ProgramReps.forMode(TrainingMode.valueOf(parts[4])).first,
+                                programRepsMax = parts.getOrNull(9)?.toIntOrNull()
+                                    ?: ProgramReps.forMode(TrainingMode.valueOf(parts[4])).second,
                             ),
                         )
                     } else {
@@ -483,6 +500,7 @@ object BackupCodec {
             workingWeightsKg = weights,
             manualSubstitutions = substitutions,
             customCategories = customCategories,
+            programRepRanges = programRepRanges,
         )
         val diary = Diary(
             workouts.map { workout ->

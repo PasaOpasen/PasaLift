@@ -40,6 +40,109 @@ class CatalogAndProfileTest {
     }
 
     @Test
+    fun jsonStoresProgramRepRangesAndCatalogOverrideApplies() {
+        val catalog = ExerciseCatalog()
+        val bench = catalog.require(MandatoryExercises.BENCH)
+        assertEquals(3, bench.programRepsMin)
+        assertEquals(6, bench.programRepsMax)
+        val hack = catalog.require(MandatoryExercises.SQUAT_HACK)
+        assertEquals(6, hack.programRepsMin)
+        assertEquals(12, hack.programRepsMax)
+        val overridden = catalog.withProfile(
+            UserProfile(programRepRanges = mapOf(MandatoryExercises.BENCH to ProgramRepRange(4, 5))),
+        ).first { it.id == MandatoryExercises.BENCH }
+        assertEquals(4, overridden.programRepsMin)
+        assertEquals(5, overridden.programRepsMax)
+    }
+
+    @Test
+    fun narrowedRepRangeClampsGeneratedStrengthReps() {
+        val bench = ExerciseCatalog().require(MandatoryExercises.BENCH).copy(programRepsMin = 8, programRepsMax = 10)
+        val planned = SetPlanner.strengthSets(
+            exercise = bench,
+            predictedMaxKg = 120.0,
+            bodyWeightKg = 80.0,
+            weekInBlock = 1,
+            priority = true,
+            secondExposure = false,
+            calibration = false,
+        )
+        val top = planned.first { it.kind == SetKind.TOP }
+        assertEquals(8, top.reps)
+        assertEquals(8, top.repsMin)
+        assertEquals(10, top.repsMax)
+        planned.filter { it.kind == SetKind.BACKOFF }.forEach { set ->
+            assertEquals(8, set.reps)
+        }
+    }
+
+    @Test
+    fun programRepRangeSurvivesBackup() {
+        val engine = PasaLiftEngine(
+            profile = UserProfile(
+                bodyWeightKg = 80.0,
+                programRepRanges = mapOf(MandatoryExercises.BENCH to ProgramRepRange(4, 5)),
+            ),
+        )
+        val restored = BackupCodec.decode(BackupCodec.encode(engine.snapshot()), engine.snapshot())
+        assertIs<DomainResult.Ok<AppSnapshot>>(restored)
+        assertEquals(ProgramRepRange(4, 5), restored.value.profile.programRepRanges[MandatoryExercises.BENCH])
+        val bench = ExerciseCatalog().withProfile(restored.value.profile).first { it.id == MandatoryExercises.BENCH }
+        assertEquals(4, bench.programRepsMin)
+        assertEquals(5, bench.programRepsMax)
+    }
+
+    @Test
+    fun catalogRepRangeLimitsAssembledProgram() {
+        val estimates = MandatoryExercises.all().associate { it.id to LiftEstimate(it.id, 150.0) }
+        val profile = UserProfile(
+            trainingDaysPerWeek = 3,
+            programWeeks = 4,
+            bodyWeightKg = 82.0,
+            priorityExerciseIds = listOf(MandatoryExercises.SQUAT_LOW_BAR),
+            estimates = estimates,
+            programRepRanges = mapOf(MandatoryExercises.SQUAT_LOW_BAR to ProgramRepRange(5, 5)),
+        )
+        val engine = PasaLiftEngine(profile = profile)
+        val created = engine.generateProgram(
+            name = "Окно",
+            days = 3,
+            weeks = 4,
+            priorityIds = listOf(MandatoryExercises.SQUAT_LOW_BAR),
+        )
+        assertIs<DomainResult.Ok<TrainingProgram>>(created)
+        val working = created.value.block.weeks.flatMap { week -> week.sessions }
+            .flatMap { session -> session.exercises }
+            .filter { it.exerciseId == MandatoryExercises.SQUAT_LOW_BAR }
+            .flatMap { it.sets }
+            .filter { it.kind != SetKind.WARMUP }
+        assertTrue(working.isNotEmpty())
+        working.forEach { set ->
+            assertEquals(5, set.reps, set.kind.name)
+        }
+    }
+
+    @Test
+    fun nextSetRepsStayInsideProgramRange() {
+        val bench = ExerciseCatalog().require(MandatoryExercises.BENCH).copy(programRepsMin = 4, programRepsMax = 5)
+        val planned = listOf(
+            PlannedSet(SetKind.TOP, reps = 4, targetRpe = 8.0, weightKg = 100.0),
+            PlannedSet(SetKind.BACKOFF, reps = 4, targetRpe = 7.0, weightKg = 90.0),
+        )
+        val adjusted = SessionSetAdjuster.afterInput(
+            bench,
+            80.0,
+            planned,
+            listOf(
+                LoggedSet(SetKind.TOP, weightKg = 100.0, reps = 4, rpe = 6.0),
+                LoggedSet(SetKind.BACKOFF, weightKg = 90.0, reps = 4),
+            ),
+        )
+        val backoff = adjusted.first { it.kind == SetKind.BACKOFF }
+        assertTrue(backoff.reps in 4..5, backoff.reps.toString())
+    }
+
+    @Test
     fun mandatoryExerciseCannotBeDeletedAndCanBeDisabled() {
         val catalog = ExerciseCatalog()
         val deleted = catalog.deleteCustom(MandatoryExercises.BENCH, confirmed = true)

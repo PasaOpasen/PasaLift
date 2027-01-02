@@ -86,8 +86,10 @@ class ProgramSchemesTest {
     fun loadSchemesHideWhenTheyDoNotFit() {
         val noPriority = ProgramSchemes.availableSchemes(context(priorities = emptyList()))
         assertFalse(LoadScheme.LIGHT_SECOND in noPriority)
+        assertFalse(LoadScheme.LIGHT_FIRST in noPriority)
         val split = ProgramSchemes.availableSchemes(context(layout = WeekLayout.SPLIT_MAIN_LIFTS))
         assertFalse(LoadScheme.LIGHT_SECOND in split)
+        assertFalse(LoadScheme.LIGHT_FIRST in split)
         val contrast = ProgramSchemes.availableSchemes(context(layout = WeekLayout.INTENSITY_CONTRAST))
         assertFalse(LoadScheme.HEAVY_LIGHT in contrast)
         val twoDays = ProgramSchemes.availableSchemes(context(days = 2))
@@ -96,6 +98,12 @@ class ProgramSchemesTest {
         assertTrue(LoadScheme.DEADLIFT_WAVE in twoDays)
         val selectedHeavy = ProgramSchemes.availableSchemes(context(), setOf(LoadScheme.HEAVY_LIGHT))
         assertFalse(LoadScheme.LIGHT_SECOND in selectedHeavy)
+        assertFalse(LoadScheme.LIGHT_FIRST in selectedHeavy)
+        val selectedFirst = ProgramSchemes.availableSchemes(context(), setOf(LoadScheme.LIGHT_FIRST))
+        assertFalse(LoadScheme.LIGHT_SECOND in selectedFirst)
+        assertFalse(LoadScheme.HEAVY_LIGHT in selectedFirst)
+        val selectedSecond = ProgramSchemes.availableSchemes(context(), setOf(LoadScheme.LIGHT_SECOND))
+        assertFalse(LoadScheme.LIGHT_FIRST in selectedSecond)
     }
 
     @Test
@@ -227,6 +235,42 @@ class ProgramSchemesTest {
             .sets.first { it.kind == SetKind.TOP }
         assertEquals(6, volumeTop.reps)
         assertEquals(3, heavyTop.reps)
+    }
+
+    @Test
+    fun lightFirstKeepsSecondPriorityDayHeavy() {
+        val profile = readyProfile().copy(loadSchemes = setOf(LoadScheme.LIGHT_FIRST))
+        val result = WeekAssembler.assembleWeek(ExerciseCatalog(), profile, 1, 1)
+        assertIs<DomainResult.Ok<TrainingWeek>>(result)
+        val squats = result.value.sessions.flatMap { session ->
+            session.exercises.filter { it.exerciseId == MandatoryExercises.SQUAT_LOW_BAR }
+        }
+        assertTrue(squats.size >= 2, squats.joinToString { it.name })
+        assertEquals(ExerciseRole.VARIATION, squats.first().role)
+        assertEquals(ExerciseRole.PRIORITY, squats.last().role)
+        val firstRpe = squats.first().sets.first { it.kind != SetKind.WARMUP }.targetRpe
+        val secondRpe = squats.last().sets.first { it.kind == SetKind.TOP }.targetRpe
+        assertTrue(
+            firstRpe != null && secondRpe != null && secondRpe > firstRpe,
+            "first=$firstRpe second=$secondRpe roles=${squats.map { it.role }}",
+        )
+    }
+
+    @Test
+    fun generatedProgramStoresLightFirst() {
+        val engine = PasaLiftEngine(profile = readyProfile())
+        val created = engine.generateProgram(
+            name = "Лёгкий старт",
+            days = 3,
+            weeks = 4,
+            priorityIds = listOf(MandatoryExercises.SQUAT_LOW_BAR),
+            loadSchemes = setOf(LoadScheme.LIGHT_FIRST),
+        )
+        assertIs<DomainResult.Ok<TrainingProgram>>(created)
+        assertEquals(setOf(LoadScheme.LIGHT_FIRST), created.value.loadSchemes)
+        val restored = BackupCodec.decode(BackupCodec.encode(engine.snapshot()), engine.snapshot())
+        assertIs<DomainResult.Ok<AppSnapshot>>(restored)
+        assertEquals(setOf(LoadScheme.LIGHT_FIRST), restored.value.programs.single().loadSchemes)
     }
 
     @Test

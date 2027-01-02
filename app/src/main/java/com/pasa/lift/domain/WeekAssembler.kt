@@ -307,7 +307,7 @@ object WeekAssembler {
                 bodyWeightKg = profile.bodyWeightKg,
                 weekInBlock = weekInBlock,
                 priority = slot.role == ExerciseRole.PRIORITY,
-                secondExposure = slot.secondPriorityExposure,
+                secondExposure = slot.secondPriorityExposure && LoadScheme.LIGHT_FIRST !in schemes,
                 calibration = calibration || (estimate == null && slot.role == ExerciseRole.PRIORITY),
                 lightSecond = LoadScheme.LIGHT_SECOND in schemes && slot.secondPriorityExposure,
                 intensityBias = ProgramSchemes.intensityBias(schemes, weekInBlock),
@@ -676,40 +676,62 @@ object WeekAssembler {
         catalog: ExerciseCatalog,
         profile: UserProfile,
     ): TrainingWeek {
-        if (LoadScheme.HEAVY_LIGHT !in profile.loadSchemes && LoadScheme.LIGHT_SECOND !in profile.loadSchemes) {
+        if (LoadScheme.HEAVY_LIGHT !in profile.loadSchemes &&
+            LoadScheme.LIGHT_SECOND !in profile.loadSchemes &&
+            LoadScheme.LIGHT_FIRST !in profile.loadSchemes
+        ) {
             return week
         }
-        val seen = mutableSetOf<MovementPattern>()
+        val counts = week.sessions.flatMap { it.exercises }.groupingBy { it.exerciseId }.eachCount()
+        val seenPattern = mutableSetOf<MovementPattern>()
+        val seenExercise = mutableSetOf<String>()
         val sessions = week.sessions.map { session ->
             session.copy(
                 exercises = session.exercises.map { planned ->
                     val track = planned.pattern == MovementPattern.SQUAT ||
                         planned.pattern == MovementPattern.PRESS ||
                         planned.pattern == MovementPattern.FLOOR_PULL
-                    if (!track) return@map planned
-                    val first = planned.pattern !in seen
-                    seen += planned.pattern
+                    val firstPattern = planned.pattern !in seenPattern
+                    val firstExercise = planned.exerciseId !in seenExercise
+                    seenPattern += planned.pattern
+                    seenExercise += planned.exerciseId
+                    val priority = planned.exerciseId in profile.priorityExerciseIds
+                    val repeated = (counts[planned.exerciseId] ?: 0) > 1
+                    val promote = LoadScheme.LIGHT_FIRST in profile.loadSchemes && priority && !firstExercise && repeated
                     val lighten = when {
-                        LoadScheme.HEAVY_LIGHT in profile.loadSchemes && !first -> true
-                        LoadScheme.LIGHT_SECOND in profile.loadSchemes &&
-                            planned.exerciseId in profile.priorityExerciseIds &&
-                            !first -> true
+                        LoadScheme.HEAVY_LIGHT in profile.loadSchemes && track && !firstPattern -> true
+                        LoadScheme.LIGHT_SECOND in profile.loadSchemes && priority && !firstExercise -> true
+                        LoadScheme.LIGHT_FIRST in profile.loadSchemes && priority && firstExercise && repeated -> true
                         else -> false
                     }
-                    if (!lighten || planned.role == ExerciseRole.VARIATION) {
-                        planned
-                    } else {
-                        val exercise = catalog.get(planned.exerciseId) ?: return@map planned
-                        planExercise(
+                    val exercise = catalog.get(planned.exerciseId) ?: return@map planned
+                    when {
+                        promote -> planExercise(
                             catalog = catalog,
                             profile = profile,
                             exercise = exercise,
-                            slot = SessionSlot(planned.pattern, ExerciseRole.VARIATION, planned.exerciseId, secondPriorityExposure = true),
+                            slot = SessionSlot(planned.pattern, ExerciseRole.PRIORITY, planned.exerciseId),
                             weekInBlock = week.weekInBlock,
                             calibration = false,
                             substitutedFrom = planned.substitutedFromId?.let(catalog::get),
                             schemes = profile.loadSchemes,
                         )
+                        lighten && planned.role != ExerciseRole.VARIATION -> planExercise(
+                            catalog = catalog,
+                            profile = profile,
+                            exercise = exercise,
+                            slot = SessionSlot(
+                                planned.pattern,
+                                ExerciseRole.VARIATION,
+                                planned.exerciseId,
+                                secondPriorityExposure = LoadScheme.LIGHT_FIRST !in profile.loadSchemes,
+                            ),
+                            weekInBlock = week.weekInBlock,
+                            calibration = false,
+                            substitutedFrom = planned.substitutedFromId?.let(catalog::get),
+                            schemes = profile.loadSchemes,
+                        )
+                        else -> planned
                     }
                 },
             )

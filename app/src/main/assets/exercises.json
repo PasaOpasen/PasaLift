@@ -21,7 +21,9 @@
           "category": "SQUAT",
           "influence": "LOW"
         }
-      ]
+      ],
+      "repsMin": 3,
+      "repsMax": 6
     },
     {
       "id": "deadlift_sumo",
@@ -44,7 +46,9 @@
           "category": "PULL",
           "influence": "LOW"
         }
-      ]
+      ],
+      "repsMin": 5,
+      "repsMax": 8
     },
     {
       "id": "rdl",
@@ -63,7 +67,9 @@
           "category": "PULL",
           "influence": "MEDIUM"
         }
-      ]
+      ],
+      "repsMin": 5,
+      "repsMax": 8
     },
     {
       "id": "rdl_tbar",
@@ -82,7 +88,9 @@
           "category": "PULL",
           "influence": "LOW"
         }
-      ]
+      ],
+      "repsMin": 5,
+      "repsMax": 8
     },
     {
       "id": "trap_bar_deadlift",
@@ -105,7 +113,9 @@
           "category": "PULL",
           "influence": "LOW"
         }
-      ]
+      ],
+      "repsMin": 5,
+      "repsMax": 8
     },
     {
       "id": "squat_high_bar",
@@ -120,7 +130,9 @@
           "category": "SQUAT",
           "influence": "HIGH"
         }
-      ]
+      ],
+      "repsMin": 5,
+      "repsMax": 8
     },
     {
       "id": "squat_low_bar",
@@ -139,7 +151,9 @@
           "category": "POSTERIOR",
           "influence": "LOW"
         }
-      ]
+      ],
+      "repsMin": 3,
+      "repsMax": 6
     },
     {
       "id": "squat_hatfield",
@@ -154,7 +168,9 @@
           "category": "SQUAT",
           "influence": "MEDIUM"
         }
-      ]
+      ],
+      "repsMin": 5,
+      "repsMax": 8
     },
     {
       "id": "squat_zercher",
@@ -173,7 +189,9 @@
           "category": "POSTERIOR",
           "influence": "HIGH"
         }
-      ]
+      ],
+      "repsMin": 5,
+      "repsMax": 8
     },
     {
       "id": "squat_hack",
@@ -188,7 +206,9 @@
           "category": "SQUAT",
           "influence": "HIGH"
         }
-      ]
+      ],
+      "repsMin": 6,
+      "repsMax": 12
     },
     {
       "id": "pullup_pronated",
@@ -203,7 +223,9 @@
           "category": "PULL",
           "influence": "HIGH"
         }
-      ]
+      ],
+      "repsMin": 3,
+      "repsMax": 6
     },
     {
       "id": "pullup_supinated",
@@ -218,7 +240,9 @@
           "category": "PULL",
           "influence": "MEDIUM"
         }
-      ]
+      ],
+      "repsMin": 5,
+      "repsMax": 8
     },
     {
       "id": "pullup_neutral",
@@ -233,7 +257,9 @@
           "category": "PULL",
           "influence": "MEDIUM"
         }
-      ]
+      ],
+      "repsMin": 5,
+      "repsMax": 8
     },
     {
       "id": "lat_pulldown",
@@ -248,7 +274,9 @@
           "category": "PULL",
           "influence": "HIGH"
         }
-      ]
+      ],
+      "repsMin": 6,
+      "repsMax": 12
     },
     {
       "id": "barbell_row_floor",
@@ -267,7 +295,9 @@
           "category": "POSTERIOR",
           "influence": "MEDIUM"
         }
-      ]
+      ],
+      "repsMin": 5,
+      "repsMax": 8
     },
     {
       "id": "bench_press",
@@ -282,7 +312,9 @@
           "category": "PRESS",
           "influence": "HIGH"
         }
-      ]
+      ],
+      "repsMin": 3,
+      "repsMax": 6
     },
     {
       "id": "bench_press_pause",
@@ -297,7 +329,9 @@
           "category": "PRESS",
           "influence": "HIGH"
         }
-      ]
+      ],
+      "repsMin": 3,
+      "repsMax": 6
     },
     {
       "id": "dips",
@@ -312,7 +346,9 @@
           "category": "PRESS",
           "influence": "HIGH"
         }
-      ]
+      ],
+      "repsMin": 3,
+      "repsMax": 6
     },
     {
       "id": "leg_press",
@@ -327,7 +363,9 @@
           "category": "SQUAT",
           "influence": "MEDIUM"
         }
-      ]
+      ],
+      "repsMin": 6,
+      "repsMax": 12
     }
   ]
 }

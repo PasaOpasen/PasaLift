@@ -68,6 +68,40 @@ data class CategoryLoad(
     val influence: InfluenceLevel,
 )
 
+data class ProgramRepRange(
+    val min: Int,
+    val max: Int,
+)
+
+object ProgramReps {
+    const val ABSOLUTE_MIN = 1
+    const val ABSOLUTE_MAX = 20
+
+    fun forMode(mode: TrainingMode): Pair<Int, Int> = when (mode) {
+        TrainingMode.STRENGTH -> 3 to 6
+        TrainingMode.VARIATION -> 5 to 8
+        TrainingMode.VOLUME -> 6 to 12
+        TrainingMode.CORE_SKILL -> 8 to 15
+    }
+
+    fun sanitize(min: Int, max: Int): ProgramRepRange? {
+        val low = min.coerceIn(ABSOLUTE_MIN, ABSOLUTE_MAX)
+        val high = max.coerceIn(ABSOLUTE_MIN, ABSOLUTE_MAX)
+        val ordered = if (low <= high) low to high else high to low
+        return ProgramRepRange(ordered.first, ordered.second)
+    }
+
+    fun clamp(exercise: Exercise, reps: Int): Int {
+        return reps.coerceIn(exercise.programRepsMin, exercise.programRepsMax)
+    }
+
+    fun window(exercise: Exercise, min: Int, max: Int): Pair<Int, Int> {
+        val low = maxOf(min, exercise.programRepsMin)
+        val high = minOf(max, exercise.programRepsMax)
+        return if (low <= high) low to high else exercise.programRepsMin to exercise.programRepsMax
+    }
+}
+
 data class Exercise(
     val id: String,
     val name: String,
@@ -80,6 +114,8 @@ data class Exercise(
     val mandatory: Boolean,
     val disabled: Boolean = false,
     val categories: List<CategoryLoad> = emptyList(),
+    val programRepsMin: Int = ProgramReps.forMode(defaultMode).first,
+    val programRepsMax: Int = ProgramReps.forMode(defaultMode).second,
 ) {
     fun primaryCategory(): ExerciseCategory {
         return categories.maxByOrNull { it.influence.ordinal }?.category
@@ -210,6 +246,7 @@ data class UserProfile(
     val workingWeightsKg: Map<String, Double> = emptyMap(),
     val manualSubstitutions: List<ManualSubstitution> = emptyList(),
     val customCategories: Map<String, List<CategoryLoad>> = emptyMap(),
+    val programRepRanges: Map<String, ProgramRepRange> = emptyMap(),
     val weekLayout: WeekLayout = WeekLayout.DEFAULT,
     val loadSchemes: Set<LoadScheme> = emptySet(),
 )

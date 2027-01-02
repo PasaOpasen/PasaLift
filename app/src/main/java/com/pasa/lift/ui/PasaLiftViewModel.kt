@@ -17,6 +17,7 @@ import com.pasa.lift.domain.LoggedExercise
 import com.pasa.lift.domain.MovementPattern
 import com.pasa.lift.domain.PasaLiftEngine
 import com.pasa.lift.domain.PredictedDailyMax
+import com.pasa.lift.domain.ProgramReps
 import com.pasa.lift.domain.ProfileRules
 import com.pasa.lift.domain.RpeScale
 import com.pasa.lift.domain.SessionProgress
@@ -259,6 +260,32 @@ class PasaLiftViewModel(
             is DomainResult.Ok -> persistAndPublish("Упражнение переименовано.")
             is DomainResult.Err -> state = state.copy(message = result.message)
         }
+    }
+
+    fun setProgramReps(id: String, min: Int, max: Int) {
+        val range = ProgramReps.sanitize(min, max)
+        if (range == null) {
+            state = state.copy(message = "Повторы должны быть от 1 до 20.")
+            return
+        }
+        val current = engine.catalog.get(id) ?: return
+        if (!current.mandatory) {
+            when (val result = engine.catalog.updateProgramReps(id, range.min, range.max)) {
+                is DomainResult.Err -> {
+                    state = state.copy(message = result.message)
+                    return
+                }
+                is DomainResult.Ok -> Unit
+            }
+        }
+        val next = engine.profile.programRepRanges.toMutableMap()
+        val base = engine.catalog.get(id) ?: current
+        if (base.programRepsMin == range.min && base.programRepsMax == range.max) {
+            next.remove(id)
+        } else {
+            next[id] = range
+        }
+        updateProfile(engine.profile.copy(programRepRanges = next), silent = true)
     }
 
     fun updateCustomCategories(id: String, categories: List<CategoryLoad>) {

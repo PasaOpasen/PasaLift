@@ -174,17 +174,21 @@ object SetPlanner {
         secondExposure: Boolean,
         calibration: Boolean,
         lightSecond: Boolean = false,
+        lightFirst: Boolean = false,
         intensityBias: IntensityBias? = null,
         deadliftWaveHeavy: Boolean? = null,
     ): List<PlannedSet> {
         val deload = weekInBlock == 4
-        val lighterSecond = secondExposure || lightSecond
-        val topReps = when {
-            deadliftWaveHeavy == true -> 3
-            deadliftWaveHeavy == false -> 6
-            priority -> 4
-            else -> 5
-        }
+        val lighterSecond = secondExposure || lightSecond || lightFirst
+        val topReps = ProgramReps.clamp(
+            exercise,
+            when {
+                deadliftWaveHeavy == true -> 3
+                deadliftWaveHeavy == false -> 6
+                priority -> 4
+                else -> 5
+            },
+        )
         val topRpe = when {
             deload -> 7.0
             lighterSecond -> 7.0
@@ -202,20 +206,21 @@ object SetPlanner {
                 accounting = exercise.accounting,
                 bodyWeightKg = bodyWeightKg,
             )
+            val calibrationWindow = ProgramReps.window(exercise, 6, 8)
             val calibrationSet = PlannedSet(
                 kind = SetKind.CALIBRATION,
-                reps = 7,
-                repsMin = 6,
-                repsMax = 8,
+                reps = ProgramReps.clamp(exercise, 7),
+                repsMin = calibrationWindow.first,
+                repsMax = calibrationWindow.second,
                 targetRpe = 8.0,
             )
             val followCount = if (deload) 1 else 2
             val following = List(followCount) {
                 PlannedSet(
                     kind = SetKind.BACKOFF,
-                    reps = 7,
-                    repsMin = 6,
-                    repsMax = 8,
+                    reps = ProgramReps.clamp(exercise, 7),
+                    repsMin = calibrationWindow.first,
+                    repsMax = calibrationWindow.second,
                     targetRpe = 7.0,
                 )
             }
@@ -225,7 +230,17 @@ object SetPlanner {
         val topWeight = PredictedDailyMax.workingWeightKg(predictedMaxKg, topReps, topRpe)
             ?: return emptyList()
         val warmup = WarmupPlanner.forStrength(topWeight, exercise.accounting, bodyWeightKg)
-        val top = plannedLoadSet(SetKind.TOP, topReps, topRpe, topWeight, exercise, bodyWeightKg)
+        val strengthWindow = ProgramReps.window(exercise, exercise.programRepsMin, exercise.programRepsMax)
+        val top = plannedLoadSet(
+            SetKind.TOP,
+            topReps,
+            topRpe,
+            topWeight,
+            exercise,
+            bodyWeightKg,
+            repsMin = strengthWindow.first,
+            repsMax = strengthWindow.second,
+        )
         val backoffCount = when {
             deload -> 1
             lighterSecond || intensityBias == IntensityBias.LIGHT -> 2
@@ -236,7 +251,16 @@ object SetPlanner {
         val backoffWeight = TopSetBackoff.backoffWeightKg(topWeight, predictedMaxKg, topReps, topRpe)
         val backoffRpe = (topRpe - 1.0).coerceAtLeast(6.5)
         val backoff = List(backoffCount) {
-            plannedLoadSet(SetKind.BACKOFF, topReps, backoffRpe, backoffWeight, exercise, bodyWeightKg)
+            plannedLoadSet(
+                SetKind.BACKOFF,
+                topReps,
+                backoffRpe,
+                backoffWeight,
+                exercise,
+                bodyWeightKg,
+                repsMin = strengthWindow.first,
+                repsMax = strengthWindow.second,
+            )
         }
         return warmup + top + backoff
     }
@@ -250,11 +274,21 @@ object SetPlanner {
     ): List<PlannedSet> {
         val deload = weekInBlock == 4
         val sets = if (deload) 2 else if (heavyVariation) 4 else 3
-        val reps = 6
+        val window = ProgramReps.window(exercise, 5, 8)
+        val reps = ProgramReps.clamp(exercise, 6)
         val rpe = if (deload) 7.0 else 7.5
         val warmup = WarmupPlanner.forMode(TrainingMode.VARIATION, workingWeightKg, exercise.accounting, bodyWeightKg)
         val working = List(sets) {
-            plannedLoadSet(SetKind.WORKING, reps, rpe, workingWeightKg, exercise, bodyWeightKg, repsMin = 5, repsMax = 8)
+            plannedLoadSet(
+                SetKind.WORKING,
+                reps,
+                rpe,
+                workingWeightKg,
+                exercise,
+                bodyWeightKg,
+                repsMin = window.first,
+                repsMax = window.second,
+            )
         }
         return warmup + working
     }
@@ -268,16 +302,17 @@ object SetPlanner {
         val deload = weekInBlock == 4
         val sets = if (deload) 2 else 3
         val warmup = WarmupPlanner.forMode(TrainingMode.VOLUME, workingWeightKg, exercise.accounting, bodyWeightKg)
+        val window = ProgramReps.window(exercise, 6, 10)
         val working = List(sets) {
             plannedLoadSet(
                 kind = SetKind.WORKING,
-                reps = 8,
+                reps = ProgramReps.clamp(exercise, 8),
                 rpe = if (deload) 7.0 else 8.0,
                 systemWeight = workingWeightKg,
                 exercise = exercise,
                 bodyWeightKg = bodyWeightKg,
-                repsMin = 6,
-                repsMax = 10,
+                repsMin = window.first,
+                repsMax = window.second,
             )
         }
         return warmup + working
@@ -287,7 +322,13 @@ object SetPlanner {
         val sets = if (weekInBlock == 4) 2 else 3
         val warmup = WarmupPlanner.forMode(TrainingMode.CORE_SKILL, null, exercise.accounting, bodyWeightKg)
         val working = List(sets) {
-            PlannedSet(kind = SetKind.WORKING, reps = 10, repsMin = 8, repsMax = 12)
+            val window = ProgramReps.window(exercise, 8, 12)
+            PlannedSet(
+                kind = SetKind.WORKING,
+                reps = ProgramReps.clamp(exercise, 10),
+                repsMin = window.first,
+                repsMax = window.second,
+            )
         }
         return warmup + working
     }

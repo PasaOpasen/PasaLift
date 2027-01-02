@@ -105,7 +105,7 @@ object SessionSetAdjuster {
         fallbackRpe: Double,
     ): LoggedSet {
         val targetRpe = plan?.targetRpe ?: fallbackRpe
-        val plannedReps = (plan?.reps ?: next.reps ?: source.reps ?: 5).coerceIn(1, 20)
+        val plannedReps = ProgramReps.clamp(exercise, plan?.reps ?: next.reps ?: source.reps ?: 5)
         val tableReps = plannedReps.coerceAtMost(10)
         val nextWeight = if (predictedMaxKg != null && RpeTable.usableForWorkingWeight(tableReps, targetRpe)) {
             PredictedDailyMax.workingWeightKg(predictedMaxKg, tableReps, targetRpe)
@@ -126,7 +126,7 @@ object SessionSetAdjuster {
             PredictedDailyMax.repsForWeight(predictedMaxKg, nextWeight, targetRpe) ?: plannedReps
         }
         return next.copy(
-            reps = reps.coerceIn(1, 20),
+            reps = ProgramReps.clamp(exercise, reps),
             weightKg = split.first,
             addedWeightKg = split.second,
         )
@@ -150,11 +150,14 @@ object SessionSetAdjuster {
             null
         }
         val actualRpe = source.rpe ?: targetRpe
-        val shifted = (plannedReps + kotlin.math.round((targetRpe - actualRpe) * 2.0).toInt()).coerceIn(1, 20)
+        val shifted = ProgramReps.clamp(
+            exercise,
+            plannedReps + kotlin.math.round((targetRpe - actualRpe) * 2.0).toInt(),
+        )
         val reps = tableReps ?: shifted
         val feelWeight = feelAdjustedWeight(source, next, targetRpe)
         return next.copy(
-            reps = reps.coerceIn(1, 20),
+            reps = ProgramReps.clamp(exercise, reps),
             weightKg = feelWeight.first ?: next.weightKg,
             addedWeightKg = feelWeight.second ?: next.addedWeightKg,
         )

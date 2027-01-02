@@ -16,10 +16,13 @@ class ExerciseCatalog(
 
     fun withProfile(profile: UserProfile): List<Exercise> {
         return all().map { exercise ->
+            val range = profile.programRepRanges[exercise.id]
             exercise.copy(
                 currentMode = ModeRules.resolvedMode(exercise, profile.modeOverrides[exercise.id]),
                 disabled = exercise.id in profile.disabledExerciseIds,
                 categories = profile.customCategories[exercise.id] ?: exercise.categories,
+                programRepsMin = range?.min ?: exercise.programRepsMin,
+                programRepsMax = range?.max ?: exercise.programRepsMax,
             )
         }
     }
@@ -52,6 +55,7 @@ class ExerciseCatalog(
         ModeRules.rejectionMessage(preview, defaultMode)?.let { message ->
             return DomainResult.Err(message)
         }
+        val reps = ProgramReps.forMode(defaultMode)
         val exercise = Exercise(
             id = "custom_${trimmed.lowercase().replace(Regex("[^a-zа-я0-9]+"), "_")}_${exercises.size}",
             name = trimmed,
@@ -62,6 +66,8 @@ class ExerciseCatalog(
             accounting = accounting,
             mandatory = false,
             categories = categories.ifEmpty { CategoryRules.defaultLoads(pattern, fatigueCost) },
+            programRepsMin = reps.first,
+            programRepsMax = reps.second,
         )
         exercises[exercise.id] = exercise
         return DomainResult.Ok(exercise)
@@ -80,6 +86,17 @@ class ExerciseCatalog(
             return DomainResult.Err("Упражнение с таким именем уже есть.")
         }
         val updated = current.copy(name = trimmed)
+        exercises[id] = updated
+        return DomainResult.Ok(updated)
+    }
+
+    fun updateProgramReps(id: String, min: Int, max: Int): DomainResult<Exercise> {
+        val current = exercises[id] ?: return DomainResult.Err("Упражнение не найдено.")
+        val range = ProgramReps.sanitize(min, max) ?: return DomainResult.Err("Повторы должны быть от 1 до 20.")
+        if (current.mandatory) {
+            return DomainResult.Ok(current.copy(programRepsMin = range.min, programRepsMax = range.max))
+        }
+        val updated = current.copy(programRepsMin = range.min, programRepsMax = range.max)
         exercises[id] = updated
         return DomainResult.Ok(updated)
     }

@@ -22,6 +22,16 @@ object ExerciseJson {
                     influence = InfluenceLevel.valueOf(load.string("influence")),
                 )
             } ?: CategoryRules.defaultLoads(pattern, fatigue)
+            val fallback = ProgramReps.forMode(mode)
+            val repsMin = (obj["repsMin"] as? Number)?.toInt() ?: fallback.first
+            val repsMax = (obj["repsMax"] as? Number)?.toInt() ?: fallback.second
+            if (repsMin !in ProgramReps.ABSOLUTE_MIN..ProgramReps.ABSOLUTE_MAX ||
+                repsMax !in ProgramReps.ABSOLUTE_MIN..ProgramReps.ABSOLUTE_MAX ||
+                repsMin > repsMax
+            ) {
+                error("У ${obj.string("id")} неверный диапазон повторов")
+            }
+            val range = ProgramRepRange(repsMin, repsMax)
             Exercise(
                 id = obj.string("id"),
                 name = obj.string("name"),
@@ -32,6 +42,8 @@ object ExerciseJson {
                 accounting = WeightAccounting.valueOf(obj.string("accounting")),
                 mandatory = obj["mandatory"] as? Boolean ?: true,
                 categories = categories,
+                programRepsMin = range.min,
+                programRepsMax = range.max,
             )
         }
     }

@@ -12,6 +12,7 @@ enum class WeekLayout {
 }
 
 enum class LoadScheme {
+    LIGHT_FIRST,
     LIGHT_SECOND,
     HEAVY_LIGHT,
     DEADLIFT_WAVE,
@@ -64,6 +65,7 @@ object ProgramSchemes {
     }
 
     fun schemeId(scheme: LoadScheme): String = when (scheme) {
+        LoadScheme.LIGHT_FIRST -> "light_first"
         LoadScheme.LIGHT_SECOND -> "light_second"
         LoadScheme.HEAVY_LIGHT -> "heavy_light"
         LoadScheme.DEADLIFT_WAVE -> "deadlift_wave"
@@ -71,6 +73,7 @@ object ProgramSchemes {
     }
 
     fun parseScheme(raw: String): LoadScheme? = when (raw.trim().lowercase()) {
+        "light_first" -> LoadScheme.LIGHT_FIRST
         "light_second" -> LoadScheme.LIGHT_SECOND
         "heavy_light" -> LoadScheme.HEAVY_LIGHT
         "deadlift_wave" -> LoadScheme.DEADLIFT_WAVE
@@ -99,6 +102,7 @@ object ProgramSchemes {
     }
 
     fun schemeLabel(scheme: LoadScheme): String = when (scheme) {
+        LoadScheme.LIGHT_FIRST -> "первая экспозиция легче"
         LoadScheme.LIGHT_SECOND -> "вторая экспозиция легче"
         LoadScheme.HEAVY_LIGHT -> "тяжёлый и лёгкий день"
         LoadScheme.DEADLIFT_WAVE -> "волна тяги"
@@ -106,6 +110,8 @@ object ProgramSchemes {
     }
 
     fun schemeDescription(scheme: LoadScheme): String = when (scheme) {
+        LoadScheme.LIGHT_FIRST ->
+            "Если приоритетное упражнение стоит в неделе дважды, первый день легче второго: ниже целевой RPE и меньше тяжёлых подходов. Основная силовая работа приходится на повтор движения."
         LoadScheme.LIGHT_SECOND ->
             "Если приоритетное упражнение стоит в неделе дважды, второй день легче первого: ниже целевой RPE и меньше тяжёлых подходов. Так сила растёт без двух тяжёлых дней одного движения."
         LoadScheme.HEAVY_LIGHT ->
@@ -176,10 +182,18 @@ object ProgramSchemes {
         val squat = MovementPattern.SQUAT in context.availablePatterns
         val floor = MovementPattern.FLOOR_PULL in context.availablePatterns
         return when (scheme) {
+            LoadScheme.LIGHT_FIRST -> {
+                context.days >= 3 &&
+                    context.priorityIds.isNotEmpty() &&
+                    layoutHasSecondExposure(context.layout) &&
+                    LoadScheme.LIGHT_SECOND !in selected &&
+                    LoadScheme.HEAVY_LIGHT !in selected
+            }
             LoadScheme.LIGHT_SECOND -> {
                 context.days >= 3 &&
                     context.priorityIds.isNotEmpty() &&
                     layoutHasSecondExposure(context.layout) &&
+                    LoadScheme.LIGHT_FIRST !in selected &&
                     LoadScheme.HEAVY_LIGHT !in selected
             }
             LoadScheme.HEAVY_LIGHT -> {
@@ -187,6 +201,7 @@ object ProgramSchemes {
                     squat &&
                     floor &&
                     context.layout != WeekLayout.INTENSITY_CONTRAST &&
+                    LoadScheme.LIGHT_FIRST !in selected &&
                     LoadScheme.LIGHT_SECOND !in selected
             }
             LoadScheme.DEADLIFT_WAVE -> floor && context.weeks >= 4
