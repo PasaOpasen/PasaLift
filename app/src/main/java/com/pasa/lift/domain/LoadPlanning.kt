@@ -173,12 +173,26 @@ object SetPlanner {
         priority: Boolean,
         secondExposure: Boolean,
         calibration: Boolean,
+        lightSecond: Boolean = false,
+        intensityBias: IntensityBias? = null,
+        deadliftWaveHeavy: Boolean? = null,
     ): List<PlannedSet> {
         val deload = weekInBlock == 4
-        val topReps = if (priority) 4 else 5
+        val lighterSecond = secondExposure || lightSecond
+        val topReps = when {
+            deadliftWaveHeavy == true -> 3
+            deadliftWaveHeavy == false -> 6
+            priority -> 4
+            else -> 5
+        }
         val topRpe = when {
             deload -> 7.0
-            secondExposure -> 7.0
+            lighterSecond -> 7.0
+            intensityBias == IntensityBias.LIGHT -> 7.0
+            intensityBias == IntensityBias.HEAVY -> 8.0
+            intensityBias == IntensityBias.MEDIUM -> 7.5
+            deadliftWaveHeavy == true -> 8.0
+            deadliftWaveHeavy == false -> 7.5
             priority -> 8.0
             else -> 7.5
         }
@@ -214,7 +228,9 @@ object SetPlanner {
         val top = plannedLoadSet(SetKind.TOP, topReps, topRpe, topWeight, exercise, bodyWeightKg)
         val backoffCount = when {
             deload -> 1
-            priority && !secondExposure -> 3
+            lighterSecond || intensityBias == IntensityBias.LIGHT -> 2
+            deadliftWaveHeavy == false -> 3
+            priority && !lighterSecond -> 3
             else -> 2
         }
         val backoffWeight = TopSetBackoff.backoffWeightKg(topWeight, predictedMaxKg, topReps, topRpe)

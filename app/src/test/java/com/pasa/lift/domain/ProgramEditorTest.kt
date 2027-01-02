@@ -108,7 +108,7 @@ class ProgramEditorTest {
         val engine = PasaLiftEngine(profile = readyProfile().copy(trainingDaysPerWeek = 4))
         engine.generateProgram("Основная")
         val encoded = BackupCodec.encode(engine.snapshot())
-            .replace("PASALIFT_BACKUP_V6", "PASALIFT_BACKUP_V5")
+            .replace("PASALIFT_BACKUP_V7", "PASALIFT_BACKUP_V5")
             .lineSequence()
             .filterNot {
                 it.startsWith("pdays=") ||

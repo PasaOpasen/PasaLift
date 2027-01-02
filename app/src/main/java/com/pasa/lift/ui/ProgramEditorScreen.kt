@@ -25,13 +25,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.runtime.LaunchedEffect
 import com.pasa.lift.domain.CategoryRules
 import com.pasa.lift.domain.Exercise
+import com.pasa.lift.domain.LoadScheme
 import com.pasa.lift.domain.PredictedMaxRules
 import com.pasa.lift.domain.ProfileRules
 import com.pasa.lift.domain.ProgramEditorRules
 import com.pasa.lift.domain.ProgramRules
+import com.pasa.lift.domain.ProgramSchemes
 import com.pasa.lift.domain.UserProfile
+import com.pasa.lift.domain.WeekLayout
 
 class ProgramEditorDraft(profile: UserProfile) {
     var name by mutableStateOf("")
@@ -45,6 +49,8 @@ class ProgramEditorDraft(profile: UserProfile) {
     )
     var priorities by mutableStateOf(profile.priorityExerciseIds)
     var excluded by mutableStateOf(emptySet<String>())
+    var weekLayout by mutableStateOf(WeekLayout.DEFAULT)
+    var loadSchemes by mutableStateOf(emptySet<LoadScheme>())
 }
 
 @Composable
@@ -62,7 +68,26 @@ fun ProgramEditorScreen(
     var weeks by draft::weeks
     var priorities by draft::priorities
     var excluded by draft::excluded
+    var weekLayout by draft::weekLayout
+    var loadSchemes by draft::loadSchemes
     val draftProfile = profile.copy(priorityExerciseIds = priorities)
+    val schemeContext = ProgramSchemes.context(
+        catalog = viewModel.currentEngine().catalog,
+        profile = profile,
+        days = days,
+        weeks = weeks,
+        priorityIds = priorities,
+        excludedExerciseIds = excluded,
+        layout = weekLayout,
+    )
+    val availableLayouts = ProgramSchemes.availableLayouts(schemeContext)
+    val availableSchemes = ProgramSchemes.availableSchemes(schemeContext, loadSchemes)
+    LaunchedEffect(days, weeks, priorities, excluded, weekLayout, loadSchemes) {
+        val layout = ProgramSchemes.sanitizeLayout(weekLayout, schemeContext)
+        val schemes = ProgramSchemes.sanitizeSchemes(loadSchemes, schemeContext.copy(layout = layout))
+        if (layout != weekLayout) weekLayout = layout
+        if (schemes != loadSchemes) loadSchemes = schemes
+    }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -102,6 +127,24 @@ fun ProgramEditorScreen(
                             onClick = { days = value },
                             label = "$value",
                         )
+                    }
+                }
+            }
+        }
+        if (availableLayouts.size > 1) {
+            item(key = "layout") {
+                EditorSection(
+                    title = "Раскладка недели",
+                    subtitle = "Показаны только варианты, которые подходят к дням и упражнениям.",
+                ) {
+                    ScrollRow {
+                        availableLayouts.forEach { layout ->
+                            ScrollChip(
+                                selected = weekLayout == layout,
+                                onClick = { weekLayout = layout },
+                                label = ProgramSchemes.layoutLabel(layout),
+                            )
+                        }
                     }
                 }
             }
@@ -193,11 +236,38 @@ fun ProgramEditorScreen(
                 }
             }
         }
+        if (availableSchemes.isNotEmpty() || loadSchemes.isNotEmpty()) {
+            item(key = "schemes") {
+                EditorSection(
+                    title = "Схемы нагрузки",
+                    subtitle = "Можно включить несколько. Неподходящие варианты скрыты.",
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        availableSchemes.forEach { scheme ->
+                            val selected = scheme in loadSchemes
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                ScrollChip(
+                                    selected = selected,
+                                    onClick = {
+                                        loadSchemes = if (selected) loadSchemes - scheme else loadSchemes + scheme
+                                    },
+                                    label = ProgramSchemes.schemeLabel(scheme),
+                                )
+                                Text(
+                                    ProgramSchemes.schemeDescription(scheme),
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
         item(key = "create") {
             Button(
                 onClick = {
                     val before = viewModel.state.snapshot.programs.map { it.id }.toSet()
-                    viewModel.generateProgram(name, days, weeks, priorities, excluded)
+                    viewModel.generateProgram(name, days, weeks, priorities, excluded, weekLayout, loadSchemes)
                     if (viewModel.state.snapshot.programs.any { it.id !in before }) {
                         onCreated()
                     }

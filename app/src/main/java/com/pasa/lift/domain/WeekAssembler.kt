@@ -41,10 +41,11 @@ object WeekAssembler {
             return DomainResult.Err(missing.joinToString(" "))
         }
         val days = profile.trainingDaysPerWeek
+        val profile = sanitizeSchemes(catalog, profile)
         val priorities = PriorityResolver.resolve(catalog, profile)
         val calibration = ProfileRules.prioritiesNeedCalibration(profile)
         val weekdays = WeekTemplates.weekdays(days)
-        val slots = overlayPriorities(WeekTemplates.slotsFor(days), catalog, profile, priorities)
+        val slots = overlayPriorities(WeekTemplates.slotsFor(days, profile.weekLayout), catalog, profile, priorities)
         val messages = priorities.messages.toMutableList()
         val sessions = mutableListOf<TrainingSession>()
         var heavyFloorPullPlaced = false
@@ -72,6 +73,7 @@ object WeekAssembler {
                     weekInBlock = effectiveWeekInBlock,
                     calibration = calibration && exercise.id in profile.priorityExerciseIds,
                     substitutedFrom = outcome.substitutedFrom,
+                    schemes = profile.loadSchemes,
                 )
                 planned += plannedExercise
                 if (ConstraintChecker.isHeavyFloorPull(plannedExercise)) {
@@ -90,6 +92,7 @@ object WeekAssembler {
             calibrationOnly = calibration,
             weekNumber = weekNumber,
         )
+        week = applyLoadSchemes(week, catalog, profile)
         week = repair(week, catalog, profile)
         week = capVolumeAgainstThreeDayBaseline(week, catalog, profile, blockIndex, weekInBlock, easierRepeat, weekNumber)
         val report = ConstraintChecker.check(week, catalog)
@@ -162,6 +165,7 @@ object WeekAssembler {
             weekInBlock = week.weekInBlock,
             calibration = false,
             substitutedFrom = catalog.get(current.exerciseId),
+            schemes = profile.loadSchemes,
         )
         val updatedSessions = week.sessions.toMutableList()
         val exercises = session.exercises.toMutableList()
@@ -211,6 +215,23 @@ object WeekAssembler {
                 ?: sessions.indexOfFirst { slots -> slots.any { it.pattern == exercise.pattern } }.takeIf { it >= 0 }
                 ?: 0
             replacePatternSlot(sessions[heavyIndex], exercise, ExerciseRole.PRIORITY)
+            if (!ProgramSchemes.layoutHasSecondExposure(profile.weekLayout)) {
+                return@forEach
+            }
+            val secondSlot = SessionSlot(
+                exercise.pattern,
+                ExerciseRole.PRIORITY,
+                exercise.id,
+                secondPriorityExposure = true,
+            )
+            if (profile.weekLayout != WeekLayout.DEFAULT) {
+                val existingSecond = sessions.indices.firstOrNull { index ->
+                    index != heavyIndex && sessions[index].any { it.pattern == exercise.pattern }
+                } ?: return@forEach
+                val samePattern = sessions[existingSecond].indexOfFirst { it.pattern == exercise.pattern }
+                sessions[existingSecond][samePattern] = secondSlot
+                return@forEach
+            }
             val secondIndex = sessions.indices.firstOrNull { it != heavyIndex && sessions[it].none { slot -> slot.pattern == exercise.pattern && slot.role == ExerciseRole.HEAVY } }
                 ?: ((heavyIndex + 1) % sessions.size)
             val safeSecondIndex = sessions.indices.firstOrNull { index ->
@@ -223,12 +244,6 @@ object WeekAssembler {
                     }
             } ?: secondIndex
             if (sessions[safeSecondIndex].none { it.preferredExerciseId == exercise.id }) {
-                val secondSlot = SessionSlot(
-                    exercise.pattern,
-                    ExerciseRole.PRIORITY,
-                    exercise.id,
-                    secondPriorityExposure = true,
-                )
                 val samePattern = sessions[safeSecondIndex].indexOfFirst { it.pattern == exercise.pattern }
                 if (samePattern >= 0) {
                     sessions[safeSecondIndex][samePattern] = secondSlot
@@ -264,6 +279,7 @@ object WeekAssembler {
         weekInBlock: Int,
         calibration: Boolean,
         substitutedFrom: Exercise?,
+        schemes: Set<LoadScheme> = profile.loadSchemes,
     ): PlannedExercise {
         val current = catalog.withProfile(profile).first { it.id == exercise.id }
         val requestedMode = when (slot.role) {
@@ -293,6 +309,13 @@ object WeekAssembler {
                 priority = slot.role == ExerciseRole.PRIORITY,
                 secondExposure = slot.secondPriorityExposure,
                 calibration = calibration || (estimate == null && slot.role == ExerciseRole.PRIORITY),
+                lightSecond = LoadScheme.LIGHT_SECOND in schemes && slot.secondPriorityExposure,
+                intensityBias = ProgramSchemes.intensityBias(schemes, weekInBlock),
+                deadliftWaveHeavy = if (current.pattern == MovementPattern.FLOOR_PULL) {
+                    ProgramSchemes.deadliftWaveHeavy(schemes, weekInBlock)
+                } else {
+                    null
+                },
             )
             TrainingMode.VARIATION -> SetPlanner.variationSets(
                 exercise = current,
@@ -338,7 +361,16 @@ object WeekAssembler {
                 role = if (exercise.pattern == MovementPattern.CORE) ExerciseRole.CORE else ExerciseRole.ACCESSORY,
                 preferredExerciseId = exercise.id,
             )
-            planned += planExercise(catalog, profile, exercise, slot, weekInBlock, calibration = false, substitutedFrom = null)
+            planned += planExercise(
+                catalog,
+                profile,
+                exercise,
+                slot,
+                weekInBlock,
+                calibration = false,
+                substitutedFrom = null,
+                schemes = profile.loadSchemes,
+            )
         }
     }
 
@@ -605,23 +637,98 @@ object WeekAssembler {
         weekNumber: Int,
     ): TrainingWeek {
         val days = profile.trainingDaysPerWeek
+        val profile = sanitizeSchemes(catalog, profile)
         val priorities = PriorityResolver.resolve(catalog, profile)
         val calibration = ProfileRules.prioritiesNeedCalibration(profile)
         val weekdays = WeekTemplates.weekdays(days)
-        val slots = overlayPriorities(WeekTemplates.slotsFor(days), catalog, profile, priorities)
+        val slots = overlayPriorities(WeekTemplates.slotsFor(days, profile.weekLayout), catalog, profile, priorities)
         val sessions = slots.mapIndexed { index, sessionSlots ->
             val planned = sessionSlots.mapNotNull { slot ->
                 val preferred = catalog.get(slot.preferredExerciseId) ?: return@mapNotNull null
                 val outcome = SubstitutionEngine.resolve(preferred, catalog, profile, slot.role, false)
                 val exercise = outcome.exercise ?: return@mapNotNull null
-                planExercise(catalog, profile, exercise, slot, if (easierRepeat) 4 else weekInBlock, calibration && exercise.id in profile.priorityExerciseIds, outcome.substitutedFrom)
+                planExercise(
+                    catalog,
+                    profile,
+                    exercise,
+                    slot,
+                    if (easierRepeat) 4 else weekInBlock,
+                    calibration && exercise.id in profile.priorityExerciseIds,
+                    outcome.substitutedFrom,
+                    profile.loadSchemes,
+                )
             }
             TrainingSession(index, weekdays[index], planned)
         }
         return repair(
-            TrainingWeek(blockIndex, weekInBlock, sessions, calibrationOnly = calibration, weekNumber = weekNumber),
+            applyLoadSchemes(
+                TrainingWeek(blockIndex, weekInBlock, sessions, calibrationOnly = calibration, weekNumber = weekNumber),
+                catalog,
+                profile,
+            ),
             catalog,
             profile,
         )
+    }
+
+    private fun applyLoadSchemes(
+        week: TrainingWeek,
+        catalog: ExerciseCatalog,
+        profile: UserProfile,
+    ): TrainingWeek {
+        if (LoadScheme.HEAVY_LIGHT !in profile.loadSchemes && LoadScheme.LIGHT_SECOND !in profile.loadSchemes) {
+            return week
+        }
+        val seen = mutableSetOf<MovementPattern>()
+        val sessions = week.sessions.map { session ->
+            session.copy(
+                exercises = session.exercises.map { planned ->
+                    val track = planned.pattern == MovementPattern.SQUAT ||
+                        planned.pattern == MovementPattern.PRESS ||
+                        planned.pattern == MovementPattern.FLOOR_PULL
+                    if (!track) return@map planned
+                    val first = planned.pattern !in seen
+                    seen += planned.pattern
+                    val lighten = when {
+                        LoadScheme.HEAVY_LIGHT in profile.loadSchemes && !first -> true
+                        LoadScheme.LIGHT_SECOND in profile.loadSchemes &&
+                            planned.exerciseId in profile.priorityExerciseIds &&
+                            !first -> true
+                        else -> false
+                    }
+                    if (!lighten || planned.role == ExerciseRole.VARIATION) {
+                        planned
+                    } else {
+                        val exercise = catalog.get(planned.exerciseId) ?: return@map planned
+                        planExercise(
+                            catalog = catalog,
+                            profile = profile,
+                            exercise = exercise,
+                            slot = SessionSlot(planned.pattern, ExerciseRole.VARIATION, planned.exerciseId, secondPriorityExposure = true),
+                            weekInBlock = week.weekInBlock,
+                            calibration = false,
+                            substitutedFrom = planned.substitutedFromId?.let(catalog::get),
+                            schemes = profile.loadSchemes,
+                        )
+                    }
+                },
+            )
+        }
+        return week.copy(sessions = sessions)
+    }
+
+    private fun sanitizeSchemes(catalog: ExerciseCatalog, profile: UserProfile): UserProfile {
+        val context = ProgramSchemes.context(
+            catalog = catalog,
+            profile = profile,
+            days = profile.trainingDaysPerWeek,
+            weeks = profile.programWeeks,
+            priorityIds = profile.priorityExerciseIds,
+            excludedExerciseIds = emptySet(),
+            layout = profile.weekLayout,
+        )
+        val layout = ProgramSchemes.sanitizeLayout(profile.weekLayout, context)
+        val schemes = ProgramSchemes.sanitizeSchemes(profile.loadSchemes, context.copy(layout = layout))
+        return profile.copy(weekLayout = layout, loadSchemes = schemes)
     }
 }

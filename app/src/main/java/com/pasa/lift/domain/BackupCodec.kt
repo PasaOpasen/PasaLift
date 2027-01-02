@@ -7,10 +7,11 @@ object BackupCodec {
     private const val HEADER_V4 = "PASALIFT_BACKUP_V4"
     private const val HEADER_V5 = "PASALIFT_BACKUP_V5"
     private const val HEADER_V6 = "PASALIFT_BACKUP_V6"
+    private const val HEADER_V7 = "PASALIFT_BACKUP_V7"
 
     fun encode(snapshot: AppSnapshot): String {
         val lines = mutableListOf<String>()
-        lines += HEADER_V6
+        lines += HEADER_V7
         lines += "days=${snapshot.profile.trainingDaysPerWeek}"
         lines += "programWeeks=${snapshot.profile.programWeeks}"
         lines += "body=${snapshot.profile.bodyWeightKg ?: ""}"
@@ -79,6 +80,8 @@ object BackupCodec {
             lines += "pweeks=${named.programWeeks}"
             lines += "ppriorities=${named.priorityExerciseIds.joinToString(",")}"
             lines += "pexcluded=${named.excludedExerciseIds.joinToString(",")}"
+            lines += "playout=${ProgramSchemes.layoutId(named.weekLayout)}"
+            lines += "pschemes=${ProgramSchemes.encodeSchemes(named.loadSchemes)}"
             program.weeks.forEach { week ->
                 lines += "week=${week.weekInBlock}|${week.calibrationOnly}|${week.weekNumber}"
                 week.messages.forEach { message ->
@@ -160,7 +163,7 @@ object BackupCodec {
         val header = lines.first()
         require(
             header == HEADER_V1 || header == HEADER_V2 || header == HEADER_V3 ||
-                header == HEADER_V4 || header == HEADER_V5 || header == HEADER_V6,
+                header == HEADER_V4 || header == HEADER_V5 || header == HEADER_V6 || header == HEADER_V7,
         )
         val catalog = ExerciseCatalog()
         var days = 3
@@ -360,6 +363,12 @@ object BackupCodec {
                 line.startsWith("pexcluded=") -> {
                     currentNamed?.excludedExerciseIds =
                         line.removePrefix("pexcluded=").split(",").filter { it.isNotBlank() }.toSet()
+                }
+                line.startsWith("playout=") -> {
+                    currentNamed?.weekLayout = ProgramSchemes.parseLayout(line.removePrefix("playout="))
+                }
+                line.startsWith("pschemes=") -> {
+                    currentNamed?.loadSchemes = ProgramSchemes.parseSchemes(line.removePrefix("pschemes="))
                 }
                 line.startsWith("program=") -> {
                     storedProgram = true
@@ -621,6 +630,8 @@ object BackupCodec {
         var programWeeks: Int = 0,
         var priorityExerciseIds: List<String> = emptyList(),
         var excludedExerciseIds: Set<String> = emptySet(),
+        var weekLayout: WeekLayout = WeekLayout.DEFAULT,
+        var loadSchemes: Set<LoadScheme> = emptySet(),
         val weeks: MutableList<TrainingWeek> = mutableListOf(),
     ) {
         fun build() = TrainingProgram(
@@ -634,6 +645,8 @@ object BackupCodec {
             programWeeks = programWeeks,
             priorityExerciseIds = priorityExerciseIds,
             excludedExerciseIds = excludedExerciseIds,
+            weekLayout = weekLayout,
+            loadSchemes = loadSchemes,
         )
     }
 

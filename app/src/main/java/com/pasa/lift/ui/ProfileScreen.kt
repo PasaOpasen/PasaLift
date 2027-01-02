@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -49,6 +50,10 @@ fun ProfileScreen(viewModel: PasaLiftViewModel, modifier: Modifier = Modifier) {
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Text("Вес тела")
+        Text(
+            "Нужен для подтягиваний и отжиманий на брусьях. У этих упражнений рабочий вес — вес тела плюс отягощение. Без веса тела нельзя посчитать нагрузку и предполагаемый максимум.",
+            style = MaterialTheme.typography.bodySmall,
+        )
         WeightInputField(
             value = body,
             requireProgramStep = false,

@@ -210,6 +210,8 @@ data class UserProfile(
     val workingWeightsKg: Map<String, Double> = emptyMap(),
     val manualSubstitutions: List<ManualSubstitution> = emptyList(),
     val customCategories: Map<String, List<CategoryLoad>> = emptyMap(),
+    val weekLayout: WeekLayout = WeekLayout.DEFAULT,
+    val loadSchemes: Set<LoadScheme> = emptySet(),
 )
 
 data class Diary(
@@ -227,6 +229,8 @@ data class TrainingProgram(
     val programWeeks: Int = ProgramRules.DEFAULT_WEEKS,
     val priorityExerciseIds: List<String> = emptyList(),
     val excludedExerciseIds: Set<String> = emptySet(),
+    val weekLayout: WeekLayout = WeekLayout.DEFAULT,
+    val loadSchemes: Set<LoadScheme> = emptySet(),
 )
 
 data class WorkoutDraft(
@@ -458,13 +462,28 @@ object ProgramEditorRules {
         weeks: Int,
         priorityIds: List<String>,
         excludedExerciseIds: Set<String>,
+        weekLayout: WeekLayout = profile.weekLayout,
+        loadSchemes: Set<LoadScheme> = profile.loadSchemes,
     ): UserProfile {
         val blocked = unavailableExerciseIds(catalog, profile)
+        val context = ProgramSchemes.context(
+            catalog = catalog,
+            profile = profile,
+            days = days,
+            weeks = weeks,
+            priorityIds = priorityIds,
+            excludedExerciseIds = excludedExerciseIds,
+            layout = weekLayout,
+        )
+        val layout = ProgramSchemes.sanitizeLayout(weekLayout, context)
+        val schemes = ProgramSchemes.sanitizeSchemes(loadSchemes, context.copy(layout = layout))
         return profile.copy(
             trainingDaysPerWeek = days,
             programWeeks = weeks,
             priorityExerciseIds = priorityIds,
             disabledExerciseIds = profile.disabledExerciseIds + excludedExerciseIds + blocked,
+            weekLayout = layout,
+            loadSchemes = schemes,
         )
     }
 
@@ -480,6 +499,8 @@ object ProgramEditorRules {
             weeks = storedWeeks(program, profile.programWeeks),
             priorityIds = program.priorityExerciseIds.ifEmpty { profile.priorityExerciseIds },
             excludedExerciseIds = program.excludedExerciseIds,
+            weekLayout = program.weekLayout,
+            loadSchemes = program.loadSchemes,
         )
     }
 

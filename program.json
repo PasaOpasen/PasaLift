@@ -12,5 +12,21 @@
     "VARIATION": 3,
     "VOLUME": 2,
     "CORE_SKILL": 2
-  }
+  },
+  "weekLayouts": [
+    {"id": "default", "label": "обычная"},
+    {"id": "smart_prog_twice", "label": "жим и присед дважды"},
+    {"id": "split_main_lifts", "label": "присед, тяга, жим"},
+    {"id": "full_body_short", "label": "всё тело коротко"},
+    {"id": "classic_three", "label": "классика"},
+    {"id": "intensity_contrast", "label": "разная тяжесть"},
+    {"id": "one_main_lift", "label": "один главный лифт"},
+    {"id": "bench_focus", "label": "вокруг жима"}
+  ],
+  "loadSchemes": [
+    {"id": "light_second", "label": "вторая экспозиция легче"},
+    {"id": "heavy_light", "label": "тяжёлый и лёгкий день"},
+    {"id": "deadlift_wave", "label": "волна тяги"},
+    {"id": "medium_light_heavy", "label": "средний, лёгкий и тяжёлый"}
+  ]
 }

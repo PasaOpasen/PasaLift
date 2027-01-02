@@ -85,6 +85,8 @@ class PasaLiftEngine(
         weeks: Int = profile.programWeeks,
         priorityIds: List<String> = profile.priorityExerciseIds,
         excludedExerciseIds: Set<String> = emptySet(),
+        weekLayout: WeekLayout = WeekLayout.DEFAULT,
+        loadSchemes: Set<LoadScheme> = emptySet(),
     ): DomainResult<TrainingProgram> {
         val validated = ProgramNames.validate(name, programs)
         if (validated is DomainResult.Err) return validated
@@ -109,6 +111,8 @@ class PasaLiftEngine(
             weeks = weeks,
             priorityIds = priorityIds,
             excludedExerciseIds = excludedExerciseIds,
+            weekLayout = weekLayout,
+            loadSchemes = loadSchemes,
         )
         return when (val result = WeekAssembler.assembleBlock(catalog, generation)) {
             is DomainResult.Ok -> {
@@ -120,6 +124,8 @@ class PasaLiftEngine(
                     programWeeks = weeks,
                     priorityExerciseIds = priorityIds,
                     excludedExerciseIds = excludedExerciseIds,
+                    weekLayout = generation.weekLayout,
+                    loadSchemes = generation.loadSchemes,
                 )
                 programs = programs + created
                 activeProgramId = created.id

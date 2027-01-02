@@ -167,8 +167,10 @@ class PasaLiftViewModel(
         weeks: Int,
         priorityIds: List<String>,
         excludedExerciseIds: Set<String>,
+        weekLayout: com.pasa.lift.domain.WeekLayout = com.pasa.lift.domain.WeekLayout.DEFAULT,
+        loadSchemes: Set<com.pasa.lift.domain.LoadScheme> = emptySet(),
     ) {
-        when (val result = engine.generateProgram(name, days, weeks, priorityIds, excludedExerciseIds)) {
+        when (val result = engine.generateProgram(name, days, weeks, priorityIds, excludedExerciseIds, weekLayout, loadSchemes)) {
             is DomainResult.Ok -> {
                 persistAndPublish(result.messages.firstOrNull() ?: "Программа «${result.value.name}» собрана.")
             }
