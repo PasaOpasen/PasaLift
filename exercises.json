@@ -22,7 +22,7 @@
           "influence": "LOW"
         }
       ],
-      "repsMin": 3,
+      "repsMin": 1,
       "repsMax": 6
     },
     {
@@ -47,7 +47,7 @@
           "influence": "LOW"
         }
       ],
-      "repsMin": 5,
+      "repsMin": 1,
       "repsMax": 8
     },
     {
@@ -68,8 +68,8 @@
           "influence": "MEDIUM"
         }
       ],
-      "repsMin": 5,
-      "repsMax": 8
+      "repsMin": 4,
+      "repsMax": 10
     },
     {
       "id": "rdl_tbar",
@@ -89,8 +89,8 @@
           "influence": "LOW"
         }
       ],
-      "repsMin": 5,
-      "repsMax": 8
+      "repsMin": 4,
+      "repsMax": 10
     },
     {
       "id": "trap_bar_deadlift",
@@ -114,8 +114,8 @@
           "influence": "LOW"
         }
       ],
-      "repsMin": 5,
-      "repsMax": 8
+      "repsMin": 4,
+      "repsMax": 10
     },
     {
       "id": "squat_high_bar",
@@ -131,7 +131,7 @@
           "influence": "HIGH"
         }
       ],
-      "repsMin": 5,
+      "repsMin": 4,
       "repsMax": 8
     },
     {
@@ -152,8 +152,8 @@
           "influence": "LOW"
         }
       ],
-      "repsMin": 3,
-      "repsMax": 6
+      "repsMin": 1,
+      "repsMax": 8
     },
     {
       "id": "squat_hatfield",
@@ -169,7 +169,7 @@
           "influence": "MEDIUM"
         }
       ],
-      "repsMin": 5,
+      "repsMin": 4,
       "repsMax": 8
     },
     {
@@ -190,7 +190,7 @@
           "influence": "HIGH"
         }
       ],
-      "repsMin": 5,
+      "repsMin": 3,
       "repsMax": 8
     },
     {
@@ -207,7 +207,7 @@
           "influence": "HIGH"
         }
       ],
-      "repsMin": 6,
+      "repsMin": 4,
       "repsMax": 12
     },
     {
@@ -275,7 +275,7 @@
           "influence": "HIGH"
         }
       ],
-      "repsMin": 6,
+      "repsMin": 4,
       "repsMax": 12
     },
     {
@@ -296,7 +296,7 @@
           "influence": "MEDIUM"
         }
       ],
-      "repsMin": 5,
+      "repsMin": 3,
       "repsMax": 8
     },
     {
@@ -313,8 +313,8 @@
           "influence": "HIGH"
         }
       ],
-      "repsMin": 3,
-      "repsMax": 6
+      "repsMin": 2,
+      "repsMax": 10
     },
     {
       "id": "bench_press_pause",
@@ -330,8 +330,8 @@
           "influence": "HIGH"
         }
       ],
-      "repsMin": 3,
-      "repsMax": 6
+      "repsMin": 1,
+      "repsMax": 8
     },
     {
       "id": "dips",
@@ -348,7 +348,7 @@
         }
       ],
       "repsMin": 3,
-      "repsMax": 6
+      "repsMax": 8
     },
     {
       "id": "leg_press",
@@ -364,7 +364,7 @@
           "influence": "MEDIUM"
         }
       ],
-      "repsMin": 6,
+      "repsMin": 5,
       "repsMax": 12
     }
   ]
