@@ -2,6 +2,7 @@ package com.pasa.lift.domain
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
@@ -197,5 +198,105 @@ class WeekAssemblyTest {
         val calibrated = result.value.sessions.flatMap { it.exercises }
             .first { exercise -> exercise.sets.any { it.kind == SetKind.CALIBRATION } }
         assertTrue(calibrated.sets.count { it.kind != SetKind.WARMUP } > 1)
+    }
+
+    @Test
+    fun threePrioritiesDoNotStackSquatBenchAndDeadlift() {
+        val profile = readyProfile(
+            priorities = listOf(
+                MandatoryExercises.SQUAT_LOW_BAR,
+                MandatoryExercises.BENCH,
+                MandatoryExercises.DEADLIFT_CONVENTIONAL,
+            ),
+        )
+        val result = WeekAssembler.assembleWeek(ExerciseCatalog(), profile, 1, 1)
+        assertIs<DomainResult.Ok<TrainingWeek>>(result)
+        result.value.sessions.forEach { session ->
+            val mains = session.exercises.map { it.pattern }.filter {
+                it == MovementPattern.SQUAT || it == MovementPattern.PRESS || it == MovementPattern.FLOOR_PULL
+            }.toSet()
+            assertFalse(
+                MovementPattern.SQUAT in mains &&
+                    MovementPattern.PRESS in mains &&
+                    MovementPattern.FLOOR_PULL in mains,
+                session.exercises.joinToString { it.name },
+            )
+        }
+        listOf(
+            MandatoryExercises.SQUAT_LOW_BAR,
+            MandatoryExercises.BENCH,
+            MandatoryExercises.DEADLIFT_CONVENTIONAL,
+        ).forEach { id ->
+            val sets = result.value.sessions.flatMap { it.exercises }
+                .filter { it.exerciseId == id }
+                .sumOf { exercise -> exercise.sets.count { it.countsTowardWorkingVolume } }
+            assertTrue(sets >= 6, "$id sets=$sets")
+        }
+        assertTrue(ConstraintChecker.check(result.value, ExerciseCatalog()).ok, result.value.messages.joinToString())
+    }
+
+    @Test
+    fun splitDeadliftPriorityGetsTwoExposuresAndEnoughSets() {
+        val profile = readyProfile(priorities = listOf(MandatoryExercises.DEADLIFT_CONVENTIONAL))
+            .copy(weekLayout = WeekLayout.SPLIT_MAIN_LIFTS)
+        val result = WeekAssembler.assembleWeek(ExerciseCatalog(), profile, 1, 1)
+        assertIs<DomainResult.Ok<TrainingWeek>>(result)
+        val exposures = result.value.sessions.count { session ->
+            session.exercises.any { it.exerciseId == MandatoryExercises.DEADLIFT_CONVENTIONAL }
+        }
+        val sets = result.value.sessions.flatMap { it.exercises }
+            .filter { it.exerciseId == MandatoryExercises.DEADLIFT_CONVENTIONAL }
+            .sumOf { exercise -> exercise.sets.count { it.countsTowardWorkingVolume } }
+        assertTrue(exposures >= 2, "exposures=$exposures")
+        assertTrue(sets >= 6, "sets=$sets")
+        result.value.sessions.forEach { session ->
+            val heavy = session.exercises.filter {
+                it.role == ExerciseRole.HEAVY || it.role == ExerciseRole.PRIORITY
+            }.map { it.pattern }.filter {
+                it == MovementPattern.SQUAT || it == MovementPattern.PRESS || it == MovementPattern.FLOOR_PULL
+            }.toSet()
+            assertTrue(heavy.size <= 1, session.exercises.joinToString { it.name })
+        }
+        assertTrue(ConstraintChecker.check(result.value, ExerciseCatalog()).ok, result.value.messages.joinToString())
+    }
+
+    @Test
+    fun pullupsStaySupportingUntilSelectedAsPriority() {
+        val supporting = WeekAssembler.assembleWeek(ExerciseCatalog(), readyProfile(), 1, 1)
+        assertIs<DomainResult.Ok<TrainingWeek>>(supporting)
+        val pullups = supporting.value.sessions.flatMap { it.exercises }
+            .filter { it.exerciseId == MandatoryExercises.PULLUP_PRONATED }
+        assertTrue(pullups.isNotEmpty())
+        assertTrue(pullups.all { it.role != ExerciseRole.PRIORITY }, pullups.joinToString { it.role.name })
+        val selected = WeekAssembler.assembleWeek(
+            ExerciseCatalog(),
+            readyProfile(priorities = listOf(MandatoryExercises.PULLUP_PRONATED)),
+            1,
+            1,
+        )
+        assertIs<DomainResult.Ok<TrainingWeek>>(selected)
+        assertTrue(
+            selected.value.sessions.flatMap { it.exercises }
+                .any { it.exerciseId == MandatoryExercises.PULLUP_PRONATED && it.role == ExerciseRole.PRIORITY },
+        )
+    }
+
+    @Test
+    fun extraDaysKeepAccessoryWorkingSets() {
+        listOf(4, 5).forEach { days ->
+            val result = WeekAssembler.assembleWeek(ExerciseCatalog(), readyProfile(days), 1, 1)
+            assertIs<DomainResult.Ok<TrainingWeek>>(result)
+            result.value.sessions.flatMap { it.exercises }
+                .filter { it.role != ExerciseRole.PRIORITY && it.exerciseId != MandatoryExercises.SQUAT_LOW_BAR }
+                .forEach { exercise ->
+                    val working = exercise.sets.count { it.countsTowardWorkingVolume }
+                    assertTrue(working >= 3, "days=$days ${exercise.name} sets=$working")
+                }
+        }
+        val three = WeekAssembler.assembleWeek(ExerciseCatalog(), readyProfile(3), 1, 1)
+        val six = WeekAssembler.assembleWeek(ExerciseCatalog(), readyProfile(6), 1, 1)
+        assertIs<DomainResult.Ok<TrainingWeek>>(three)
+        assertIs<DomainResult.Ok<TrainingWeek>>(six)
+        assertTrue(six.value.workingSetCount <= three.value.workingSetCount)
     }
 }

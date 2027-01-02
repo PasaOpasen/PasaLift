@@ -59,7 +59,7 @@ object WeekTemplates {
         listOf(
             slot(MovementPattern.SQUAT, ExerciseRole.HEAVY, MandatoryExercises.SQUAT_LOW_BAR),
             slot(MovementPattern.PRESS, ExerciseRole.HEAVY, MandatoryExercises.BENCH),
-            slot(MovementPattern.VERTICAL_PULL, ExerciseRole.PRIORITY, MandatoryExercises.PULLUP_PRONATED),
+            slot(MovementPattern.VERTICAL_PULL, ExerciseRole.VARIATION, MandatoryExercises.PULLUP_PRONATED),
             slot(MovementPattern.HINGE, ExerciseRole.VARIATION, MandatoryExercises.RDL),
         ),
         listOf(
@@ -75,7 +75,7 @@ object WeekTemplates {
             listOf(
                 slot(MovementPattern.SQUAT, ExerciseRole.HEAVY, MandatoryExercises.SQUAT_LOW_BAR),
                 slot(MovementPattern.PRESS, ExerciseRole.HEAVY, MandatoryExercises.BENCH),
-                slot(MovementPattern.VERTICAL_PULL, ExerciseRole.PRIORITY, MandatoryExercises.PULLUP_PRONATED),
+                slot(MovementPattern.VERTICAL_PULL, ExerciseRole.VARIATION, MandatoryExercises.PULLUP_PRONATED),
             ),
             listOf(
                 slot(MovementPattern.FLOOR_PULL, ExerciseRole.HEAVY, MandatoryExercises.DEADLIFT_CONVENTIONAL),
@@ -91,7 +91,7 @@ object WeekTemplates {
         WeekLayout.SPLIT_MAIN_LIFTS -> listOf(
             listOf(
                 slot(MovementPattern.SQUAT, ExerciseRole.HEAVY, MandatoryExercises.SQUAT_LOW_BAR),
-                slot(MovementPattern.VERTICAL_PULL, ExerciseRole.PRIORITY, MandatoryExercises.PULLUP_PRONATED),
+                slot(MovementPattern.VERTICAL_PULL, ExerciseRole.VARIATION, MandatoryExercises.PULLUP_PRONATED),
                 slot(MovementPattern.SQUAT, ExerciseRole.VOLUME, MandatoryExercises.LEG_PRESS),
             ),
             listOf(
@@ -112,7 +112,7 @@ object WeekTemplates {
             ),
             listOf(
                 slot(MovementPattern.SQUAT, ExerciseRole.HEAVY, MandatoryExercises.SQUAT_LOW_BAR),
-                slot(MovementPattern.VERTICAL_PULL, ExerciseRole.PRIORITY, MandatoryExercises.PULLUP_PRONATED),
+                slot(MovementPattern.VERTICAL_PULL, ExerciseRole.VARIATION, MandatoryExercises.PULLUP_PRONATED),
                 slot(MovementPattern.PRESS, ExerciseRole.VARIATION, MandatoryExercises.BENCH_PAUSE),
             ),
             listOf(
@@ -130,7 +130,7 @@ object WeekTemplates {
             ),
             listOf(
                 slot(MovementPattern.FLOOR_PULL, ExerciseRole.HEAVY, MandatoryExercises.DEADLIFT_CONVENTIONAL),
-                slot(MovementPattern.VERTICAL_PULL, ExerciseRole.PRIORITY, MandatoryExercises.PULLUP_PRONATED),
+                slot(MovementPattern.VERTICAL_PULL, ExerciseRole.VARIATION, MandatoryExercises.PULLUP_PRONATED),
             ),
             listOf(
                 slot(MovementPattern.SQUAT, ExerciseRole.VARIATION, MandatoryExercises.SQUAT_HIGH_BAR),
@@ -147,7 +147,7 @@ object WeekTemplates {
             listOf(
                 slot(MovementPattern.FLOOR_PULL, ExerciseRole.HEAVY, MandatoryExercises.DEADLIFT_CONVENTIONAL),
                 slot(MovementPattern.PRESS, ExerciseRole.VARIATION, MandatoryExercises.DIPS),
-                slot(MovementPattern.VERTICAL_PULL, ExerciseRole.PRIORITY, MandatoryExercises.PULLUP_PRONATED),
+                slot(MovementPattern.VERTICAL_PULL, ExerciseRole.VARIATION, MandatoryExercises.PULLUP_PRONATED),
             ),
             listOf(
                 slot(MovementPattern.SQUAT, ExerciseRole.VARIATION, MandatoryExercises.SQUAT_HIGH_BAR),
@@ -163,7 +163,7 @@ object WeekTemplates {
             ),
             listOf(
                 slot(MovementPattern.FLOOR_PULL, ExerciseRole.HEAVY, MandatoryExercises.DEADLIFT_CONVENTIONAL),
-                slot(MovementPattern.VERTICAL_PULL, ExerciseRole.PRIORITY, MandatoryExercises.PULLUP_PRONATED),
+                slot(MovementPattern.VERTICAL_PULL, ExerciseRole.VARIATION, MandatoryExercises.PULLUP_PRONATED),
                 slot(MovementPattern.PRESS, ExerciseRole.VARIATION, MandatoryExercises.DIPS),
             ),
             listOf(
@@ -184,7 +184,7 @@ object WeekTemplates {
             ),
             listOf(
                 slot(MovementPattern.PRESS, ExerciseRole.HEAVY, MandatoryExercises.BENCH),
-                slot(MovementPattern.VERTICAL_PULL, ExerciseRole.PRIORITY, MandatoryExercises.PULLUP_PRONATED),
+                slot(MovementPattern.VERTICAL_PULL, ExerciseRole.VARIATION, MandatoryExercises.PULLUP_PRONATED),
                 slot(MovementPattern.SQUAT, ExerciseRole.VOLUME, MandatoryExercises.LEG_PRESS),
             ),
             listOf(
@@ -198,7 +198,7 @@ object WeekTemplates {
         WeekLayout.BENCH_FOCUS -> listOf(
             listOf(
                 slot(MovementPattern.PRESS, ExerciseRole.HEAVY, MandatoryExercises.BENCH),
-                slot(MovementPattern.VERTICAL_PULL, ExerciseRole.PRIORITY, MandatoryExercises.PULLUP_PRONATED),
+                slot(MovementPattern.VERTICAL_PULL, ExerciseRole.VARIATION, MandatoryExercises.PULLUP_PRONATED),
                 slot(MovementPattern.SQUAT, ExerciseRole.VOLUME, MandatoryExercises.LEG_PRESS),
             ),
             listOf(
@@ -229,7 +229,7 @@ object WeekTemplates {
         ),
         listOf(
             slot(MovementPattern.PRESS, ExerciseRole.HEAVY, MandatoryExercises.BENCH),
-            slot(MovementPattern.VERTICAL_PULL, ExerciseRole.PRIORITY, MandatoryExercises.PULLUP_PRONATED),
+            slot(MovementPattern.VERTICAL_PULL, ExerciseRole.VARIATION, MandatoryExercises.PULLUP_PRONATED),
             slot(MovementPattern.PRESS, ExerciseRole.VARIATION, MandatoryExercises.DIPS),
         ),
         listOf(
@@ -246,7 +246,7 @@ object WeekTemplates {
         ),
         listOf(
             slot(MovementPattern.PRESS, ExerciseRole.HEAVY, MandatoryExercises.BENCH),
-            slot(MovementPattern.VERTICAL_PULL, ExerciseRole.PRIORITY, MandatoryExercises.PULLUP_PRONATED),
+            slot(MovementPattern.VERTICAL_PULL, ExerciseRole.VARIATION, MandatoryExercises.PULLUP_PRONATED),
         ),
         listOf(
             slot(MovementPattern.HORIZONTAL_PULL, ExerciseRole.VARIATION, MandatoryExercises.BARBELL_ROW),
@@ -281,7 +281,7 @@ object WeekTemplates {
             slot(MovementPattern.SQUAT, ExerciseRole.VARIATION, MandatoryExercises.SQUAT_HIGH_BAR),
         ),
         listOf(
-            slot(MovementPattern.VERTICAL_PULL, ExerciseRole.PRIORITY, MandatoryExercises.PULLUP_PRONATED),
+            slot(MovementPattern.VERTICAL_PULL, ExerciseRole.VARIATION, MandatoryExercises.PULLUP_PRONATED),
             slot(MovementPattern.PRESS, ExerciseRole.VARIATION, MandatoryExercises.DIPS),
         ),
         listOf(

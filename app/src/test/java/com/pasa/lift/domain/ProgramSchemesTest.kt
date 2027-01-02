@@ -254,6 +254,20 @@ class ProgramSchemesTest {
             firstRpe != null && secondRpe != null && secondRpe > firstRpe,
             "first=$firstRpe second=$secondRpe roles=${squats.map { it.role }}",
         )
+        val report = ConstraintChecker.check(result.value, ExerciseCatalog())
+        assertTrue(report.ok, report.violations.joinToString())
+        val squatDays = result.value.sessions.filter { session ->
+            session.exercises.any(ConstraintChecker::isHeavySquat)
+        }
+        val pullDays = result.value.sessions.filter { session ->
+            session.exercises.any(ConstraintChecker::isHeavyFloorPull)
+        }
+        squatDays.forEach { squat ->
+            pullDays.forEach { pull ->
+                val hours = kotlin.math.abs(WeekTemplates.hoursBetween(squat.weekday, pull.weekday))
+                assertTrue(hours >= 72, "squat=${squat.weekday} pull=${pull.weekday} hours=$hours")
+            }
+        }
     }
 
     @Test

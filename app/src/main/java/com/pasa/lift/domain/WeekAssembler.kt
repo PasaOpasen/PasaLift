@@ -95,6 +95,7 @@ object WeekAssembler {
         week = applyLoadSchemes(week, catalog, profile)
         week = repair(week, catalog, profile)
         week = capVolumeAgainstThreeDayBaseline(week, catalog, profile, blockIndex, weekInBlock, easierRepeat, weekNumber)
+        week = ensurePriorityVolume(week, catalog, profile)
         val report = ConstraintChecker.check(week, catalog)
         if (!report.ok) {
             week = week.copy(messages = (week.messages + report.violations).distinct())
@@ -300,40 +301,27 @@ object WeekAssembler {
                 ?: sessions.indexOfFirst { slots -> slots.any { it.pattern == exercise.pattern } }.takeIf { it >= 0 }
                 ?: 0
             replacePatternSlot(sessions[heavyIndex], exercise, ExerciseRole.PRIORITY)
-            if (!ProgramSchemes.layoutHasSecondExposure(profile.weekLayout)) {
-                return@forEach
-            }
+            val secondIndex = findSecondExposureIndex(sessions, heavyIndex, exercise) ?: return@forEach
+            if (sessions[secondIndex].any { it.preferredExerciseId == exercise.id }) return@forEach
+            val secondRole = secondExposureRole(sessions[secondIndex], exercise, profile.weekLayout)
             val secondSlot = SessionSlot(
                 exercise.pattern,
-                ExerciseRole.PRIORITY,
+                secondRole,
                 exercise.id,
-                secondPriorityExposure = true,
+                secondPriorityExposure = secondRole == ExerciseRole.PRIORITY,
             )
-            if (profile.weekLayout != WeekLayout.DEFAULT) {
-                val existingSecond = sessions.indices.firstOrNull { index ->
-                    index != heavyIndex && sessions[index].any { it.pattern == exercise.pattern }
-                } ?: return@forEach
-                val samePattern = sessions[existingSecond].indexOfFirst { it.pattern == exercise.pattern }
-                sessions[existingSecond][samePattern] = secondSlot
-                return@forEach
-            }
-            val secondIndex = sessions.indices.firstOrNull { it != heavyIndex && sessions[it].none { slot -> slot.pattern == exercise.pattern && slot.role == ExerciseRole.HEAVY } }
-                ?: ((heavyIndex + 1) % sessions.size)
-            val safeSecondIndex = sessions.indices.firstOrNull { index ->
-                index != heavyIndex &&
-                    sessions[index].none { slot ->
-                        slot.pattern == MovementPattern.FLOOR_PULL && slot.role == ExerciseRole.HEAVY
-                    } &&
-                    sessions[index].none { slot ->
-                        slot.pattern == MovementPattern.SQUAT && slot.role == ExerciseRole.HEAVY
-                    }
-            } ?: secondIndex
-            if (sessions[safeSecondIndex].none { it.preferredExerciseId == exercise.id }) {
-                val samePattern = sessions[safeSecondIndex].indexOfFirst { it.pattern == exercise.pattern }
-                if (samePattern >= 0) {
-                    sessions[safeSecondIndex][samePattern] = secondSlot
-                } else {
-                    sessions[safeSecondIndex].add(0, secondSlot)
+            val samePattern = sessions[secondIndex].indexOfFirst { it.pattern == exercise.pattern }
+            if (samePattern >= 0) {
+                sessions[secondIndex][samePattern] = secondSlot
+            } else {
+                val replaceIndex = replaceableMainIndex(sessions, secondIndex, exercise)
+                if (replaceIndex >= 0) {
+                    sessions[secondIndex][replaceIndex] = secondSlot
+                } else if (
+                    mainPatternCount(sessions[secondIndex]) < 2 &&
+                    sessions[secondIndex].size < ProgramRules.MAX_EXERCISES_PER_SESSION
+                ) {
+                    sessions[secondIndex].add(0, secondSlot)
                 }
             }
         }
@@ -354,6 +342,104 @@ object WeekAssembler {
         val index = slots.indexOfFirst { it.pattern == exercise.pattern }
         val slot = SessionSlot(exercise.pattern, role, exercise.id)
         if (index >= 0) slots[index] = slot else slots.add(0, slot)
+    }
+
+    private fun findSecondExposureIndex(
+        sessions: List<MutableList<SessionSlot>>,
+        heavyIndex: Int,
+        exercise: Exercise,
+    ): Int? {
+        val candidates = sessions.indices.filter { index ->
+            index != heavyIndex && canHostSecondExposure(sessions, index, exercise)
+        }
+        if (candidates.isEmpty()) return null
+        return candidates.minWith(
+            compareBy<Int> { index ->
+                if (sessions[index].any { it.pattern == exercise.pattern }) 0 else 1
+            }.thenBy { index ->
+                mainPatternCount(sessions[index])
+            }.thenBy { index ->
+                if (wouldStackThreeMains(sessions[index], exercise)) 1 else 0
+            },
+        )
+    }
+
+    private fun canHostSecondExposure(
+        sessions: List<MutableList<SessionSlot>>,
+        sessionIndex: Int,
+        exercise: Exercise,
+    ): Boolean {
+        val slots = sessions[sessionIndex]
+        if (slots.any { it.preferredExerciseId == exercise.id }) return true
+        if (exercise.pattern == MovementPattern.SQUAT && slots.any { isOccupiedMain(it, MovementPattern.FLOOR_PULL) }) {
+            return false
+        }
+        if (exercise.pattern == MovementPattern.FLOOR_PULL && slots.any { isOccupiedMain(it, MovementPattern.SQUAT) }) {
+            return false
+        }
+        if (slots.any { it.pattern == exercise.pattern }) return true
+        if (replaceableMainIndex(sessions, sessionIndex, exercise) >= 0) return true
+        return mainPatternCount(slots) < 2 && slots.size < ProgramRules.MAX_EXERCISES_PER_SESSION
+    }
+
+    private fun secondExposureRole(
+        slots: List<SessionSlot>,
+        exercise: Exercise,
+        layout: WeekLayout,
+    ): ExerciseRole {
+        val otherHeavyMain = slots.any { slot ->
+            slot.pattern != exercise.pattern &&
+                isMainPattern(slot.pattern) &&
+                (slot.role == ExerciseRole.HEAVY || slot.role == ExerciseRole.PRIORITY)
+        }
+        val splitHeavyDays = layout == WeekLayout.SPLIT_MAIN_LIFTS || layout == WeekLayout.ONE_MAIN_LIFT
+        return if (splitHeavyDays && otherHeavyMain) ExerciseRole.VARIATION else ExerciseRole.PRIORITY
+    }
+
+    private fun replaceableMainIndex(
+        sessions: List<MutableList<SessionSlot>>,
+        sessionIndex: Int,
+        exercise: Exercise,
+    ): Int {
+        return replaceableMainIndexIn(sessions[sessionIndex], exercise) { pattern ->
+            sessions.indices.any { index ->
+                index != sessionIndex && sessions[index].any { it.pattern == pattern }
+            }
+        }
+    }
+
+    private fun replaceableMainIndexIn(
+        slots: List<SessionSlot>,
+        exercise: Exercise,
+        sessionsHavePattern: (MovementPattern) -> Boolean,
+    ): Int {
+        return slots.indexOfFirst { slot ->
+            isMainPattern(slot.pattern) &&
+                slot.pattern != exercise.pattern &&
+                slot.role != ExerciseRole.PRIORITY &&
+                slot.role != ExerciseRole.HEAVY &&
+                sessionsHavePattern(slot.pattern)
+        }
+    }
+
+    private fun mainPatternCount(slots: List<SessionSlot>): Int = slots.count { isMainPattern(it.pattern) }
+
+    private fun wouldStackThreeMains(slots: List<SessionSlot>, exercise: Exercise): Boolean {
+        val patterns = slots.map { it.pattern }.filter(::isMainPattern).toMutableSet()
+        patterns += exercise.pattern
+        return MovementPattern.SQUAT in patterns &&
+            MovementPattern.PRESS in patterns &&
+            MovementPattern.FLOOR_PULL in patterns
+    }
+
+    private fun isOccupiedMain(slot: SessionSlot, pattern: MovementPattern): Boolean {
+        return slot.pattern == pattern && (slot.role == ExerciseRole.HEAVY || slot.role == ExerciseRole.PRIORITY)
+    }
+
+    private fun isMainPattern(pattern: MovementPattern): Boolean {
+        return pattern == MovementPattern.SQUAT ||
+            pattern == MovementPattern.PRESS ||
+            pattern == MovementPattern.FLOOR_PULL
     }
 
     private fun planExercise(
@@ -490,7 +576,7 @@ object WeekAssembler {
                 )
             }
         }
-        sessions = repairHeavySpacing(sessions)
+        sessions = repairHeavySpacing(sessions, profile)
         sessions = repairCategoryLimits(sessions, catalog, profile)
         sessions = repairProgramGroupLimits(sessions, catalog, profile)
         sessions = sessions.map { session ->
@@ -643,38 +729,118 @@ object WeekAssembler {
         )
     }
 
-    private fun repairHeavySpacing(sessions: List<TrainingSession>): List<TrainingSession> {
+    private fun repairHeavySpacing(
+        sessions: List<TrainingSession>,
+        profile: UserProfile,
+    ): List<TrainingSession> {
+        var current = sessions
+        repeat(sessions.size) {
+            val conflict = spacingConflict(current) ?: return current
+            val movedPull = moveHeavyWork(current, conflict.second, ConstraintChecker::isHeavyFloorPull) { target ->
+                current.filter { session -> session.exercises.any(ConstraintChecker::isHeavySquat) }.all { squat ->
+                    target.index == squat.index ||
+                        kotlin.math.abs(WeekTemplates.hoursBetween(target.weekday, squat.weekday)) >= 72
+                } &&
+                    target.exercises.none(ConstraintChecker::isHeavyFloorPull) &&
+                    target.exercises.none(ConstraintChecker::isHeavySquat)
+            }
+            if (movedPull != null) {
+                current = movedPull
+                return@repeat
+            }
+            val movedSquat = moveHeavyWork(current, conflict.first, ConstraintChecker::isHeavySquat) { target ->
+                current.filter { session -> session.exercises.any(ConstraintChecker::isHeavyFloorPull) }.all { pull ->
+                    target.index == pull.index ||
+                        kotlin.math.abs(WeekTemplates.hoursBetween(target.weekday, pull.weekday)) >= 72
+                } &&
+                    target.exercises.none(ConstraintChecker::isHeavySquat) &&
+                    target.exercises.none(ConstraintChecker::isHeavyFloorPull)
+            }
+            if (movedSquat != null) {
+                current = movedSquat
+                return@repeat
+            }
+            current = demoteSpacingConflict(current, conflict.first, conflict.second, profile)
+        }
+        return current
+    }
+
+    private fun spacingConflict(sessions: List<TrainingSession>): Pair<TrainingSession, TrainingSession>? {
         val squatDays = sessions.filter { session -> session.exercises.any(ConstraintChecker::isHeavySquat) }
         val pullDays = sessions.filter { session -> session.exercises.any(ConstraintChecker::isHeavyFloorPull) }
-        val tooClose = squatDays.any { squat ->
-            pullDays.any { pull ->
-                kotlin.math.abs(WeekTemplates.hoursBetween(squat.weekday, pull.weekday)) < 72
+        squatDays.forEach { squat ->
+            pullDays.forEach { pull ->
+                if (kotlin.math.abs(WeekTemplates.hoursBetween(squat.weekday, pull.weekday)) < 72) {
+                    return squat to pull
+                }
             }
         }
-        if (!tooClose) return sessions
+        return null
+    }
+
+    private fun moveHeavyWork(
+        sessions: List<TrainingSession>,
+        from: TrainingSession,
+        isHeavy: (PlannedExercise) -> Boolean,
+        canHost: (TrainingSession) -> Boolean,
+    ): List<TrainingSession>? {
+        val exercise = from.exercises.firstOrNull(isHeavy) ?: return null
+        val target = sessions.firstOrNull { session ->
+            session.index != from.index &&
+                session.exercises.size < ProgramRules.MAX_EXERCISES_PER_SESSION &&
+                session.exercises.none { it.exerciseId == exercise.exerciseId } &&
+                canHost(session)
+        } ?: return null
         return sessions.map { session ->
-            session.copy(
-                exercises = session.exercises.map { exercise ->
-                    val closeToPull = pullDays.any { pull ->
-                        kotlin.math.abs(WeekTemplates.hoursBetween(session.weekday, pull.weekday)) < 72
-                    }
-                    if (ConstraintChecker.isHeavySquat(exercise) && closeToPull && session.index != squatDays.first().index) {
-                        exercise.copy(
-                            role = ExerciseRole.VARIATION,
-                            mode = TrainingMode.VARIATION,
-                            sets = exercise.sets.map { set ->
-                                if (set.kind == SetKind.TOP || set.kind == SetKind.BACKOFF) {
-                                    set.copy(kind = SetKind.WORKING, targetRpe = 7.0)
-                                } else {
-                                    set
-                                }
-                            },
-                        )
-                    } else {
-                        exercise
-                    }
-                },
-            )
+            when (session.index) {
+                from.index -> session.copy(exercises = session.exercises.filterNot { it.exerciseId == exercise.exerciseId })
+                target.index -> session.copy(exercises = session.exercises + exercise)
+                else -> session
+            }
+        }
+    }
+
+    private fun demoteSpacingConflict(
+        sessions: List<TrainingSession>,
+        squatSession: TrainingSession,
+        pullSession: TrainingSession,
+        profile: UserProfile,
+    ): List<TrainingSession> {
+        val squat = squatSession.exercises.first(ConstraintChecker::isHeavySquat)
+        val pull = pullSession.exercises.first(ConstraintChecker::isHeavyFloorPull)
+        val squatPriority = squat.exerciseId in profile.priorityExerciseIds
+        val pullPriority = pull.exerciseId in profile.priorityExerciseIds
+        val demotePull = when {
+            squatPriority && !pullPriority -> true
+            pullPriority && !squatPriority -> false
+            else -> true
+        }
+        val sessionIndex = if (demotePull) pullSession.index else squatSession.index
+        val exerciseId = if (demotePull) pull.exerciseId else squat.exerciseId
+        return sessions.map { session ->
+            if (session.index != sessionIndex) {
+                session
+            } else {
+                session.copy(
+                    exercises = session.exercises.map { exercise ->
+                        if (exercise.exerciseId != exerciseId) {
+                            exercise
+                        } else {
+                            exercise.copy(
+                                role = ExerciseRole.VARIATION,
+                                mode = TrainingMode.VARIATION,
+                                sets = exercise.sets.map { set ->
+                                    if (set.kind == SetKind.TOP || set.kind == SetKind.BACKOFF) {
+                                        set.copy(kind = SetKind.WORKING, targetRpe = 7.0)
+                                    } else {
+                                        set
+                                    }
+                                },
+                            )
+                        }
+                    },
+                )
+            }
         }
     }
 
@@ -691,16 +857,19 @@ object WeekAssembler {
         val baselineProfile = profile.copy(trainingDaysPerWeek = 3)
         val baseline = assembleWeekWithoutCap(catalog, baselineProfile, blockIndex, weekInBlock, easierRepeat, weekNumber)
         if (week.workingSetCount <= baseline.workingSetCount) return week
+        val minSets = if (weekInBlock == 4 || easierRepeat) 2 else 3
         var remainingToRemove = week.workingSetCount - baseline.workingSetCount
         val sessions = week.sessions.map { session ->
             session.copy(
                 exercises = session.exercises.map { exercise ->
                     if (remainingToRemove <= 0) return@map exercise
-                    if (exercise.role == ExerciseRole.PRIORITY) return@map exercise
+                    if (exercise.role == ExerciseRole.PRIORITY || exercise.exerciseId in profile.priorityExerciseIds) {
+                        return@map exercise
+                    }
                     val sets = exercise.sets.toMutableList()
                     var index = sets.lastIndex
                     while (index >= 0 && remainingToRemove > 0) {
-                        if (sets[index].countsTowardWorkingVolume && sets.count { it.countsTowardWorkingVolume } > 2) {
+                        if (sets[index].countsTowardWorkingVolume && sets.count { it.countsTowardWorkingVolume } > minSets) {
                             sets.removeAt(index)
                             remainingToRemove--
                         }
@@ -710,7 +879,87 @@ object WeekAssembler {
                 },
             )
         }
-        return week.copy(sessions = sessions)
+        var capped = week.copy(sessions = sessions)
+        if (capped.workingSetCount <= baseline.workingSetCount) return capped
+        capped = dropExtraAccessories(capped, catalog, profile, baseline.workingSetCount)
+        return capped
+    }
+
+    private fun dropExtraAccessories(
+        week: TrainingWeek,
+        catalog: ExerciseCatalog,
+        profile: UserProfile,
+        baselineSets: Int,
+    ): TrainingWeek {
+        val resolved = catalog.withProfile(profile).associateBy { it.id }
+        val current = week.sessions.map { it.exercises.toMutableList() }
+        fun patternCount(pattern: MovementPattern): Int {
+            return current.flatten().count { it.pattern == pattern }
+        }
+        while (current.flatten().sumOf { exercise -> exercise.sets.count { it.countsTowardWorkingVolume } } > baselineSets) {
+            val drop = current.flatMapIndexed { sessionIndex, exercises ->
+                exercises.mapIndexedNotNull { exerciseIndex, planned ->
+                    if (planned.exerciseId in profile.priorityExerciseIds) return@mapIndexedNotNull null
+                    if (planned.role == ExerciseRole.PRIORITY || planned.role == ExerciseRole.HEAVY) return@mapIndexedNotNull null
+                    if (patternCount(planned.pattern) <= 1) return@mapIndexedNotNull null
+                    Triple(sessionIndex, exerciseIndex, planned)
+                }
+            }.minWithOrNull(
+                compareBy<Triple<Int, Int, PlannedExercise>> { (_, _, planned) ->
+                    when (planned.role) {
+                        ExerciseRole.VOLUME, ExerciseRole.ACCESSORY, ExerciseRole.CORE -> 0
+                        ExerciseRole.VARIATION -> 1
+                        else -> 2
+                    }
+                }.thenBy { (_, _, planned) ->
+                    resolved[planned.exerciseId]?.fatigueCost?.ordinal ?: 1
+                },
+            ) ?: break
+            current[drop.first].removeAt(drop.second)
+        }
+        return week.copy(
+            sessions = week.sessions.mapIndexed { index, session ->
+                session.copy(exercises = sortByHeaviness(current[index], catalog, profile))
+            },
+        )
+    }
+
+    private fun ensurePriorityVolume(
+        week: TrainingWeek,
+        catalog: ExerciseCatalog,
+        profile: UserProfile,
+    ): TrainingWeek {
+        if (week.weekInBlock == 4 || week.calibrationOnly) return week
+        val sessions = week.sessions.map { session -> session.exercises.toMutableList() }
+        profile.priorityExerciseIds.forEach { id ->
+            val exposures = sessions.flatMapIndexed { sessionIndex, exercises ->
+                exercises.mapIndexedNotNull { exerciseIndex, planned ->
+                    if (planned.exerciseId == id) Triple(sessionIndex, exerciseIndex, planned) else null
+                }
+            }
+            if (exposures.isEmpty()) return@forEach
+            var total = exposures.sumOf { (_, _, planned) -> planned.sets.count { it.countsTowardWorkingVolume } }
+            if (total >= 6) return@forEach
+            val target = exposures.maxBy { (_, _, planned) ->
+                when (planned.role) {
+                    ExerciseRole.PRIORITY, ExerciseRole.HEAVY -> 2
+                    else -> 1
+                }
+            }
+            val planned = sessions[target.first][target.second]
+            val source = planned.sets.lastOrNull { it.countsTowardWorkingVolume } ?: return@forEach
+            val sets = planned.sets.toMutableList()
+            while (total < 6 && sets.count { it.countsTowardWorkingVolume } < 12) {
+                sets += source.copy(kind = SetKind.BACKOFF)
+                total++
+            }
+            sessions[target.first][target.second] = planned.copy(sets = sets)
+        }
+        return week.copy(
+            sessions = week.sessions.mapIndexed { index, session ->
+                session.copy(exercises = sortByHeaviness(sessions[index], catalog, profile))
+            },
+        )
     }
 
     private fun assembleWeekWithoutCap(
