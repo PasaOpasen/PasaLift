@@ -309,7 +309,7 @@ private fun CatalogExercise(
         ) {
             OneLineText(CategoryRules.describe(exercise), style = MaterialTheme.typography.bodySmall)
             OneLineText(
-                "В программе: ${exercise.programRepsMin}–${exercise.programRepsMax} повторов",
+                "Рабочие подходы: ${exercise.programRepsMin}–${exercise.programRepsMax} повторов",
                 style = MaterialTheme.typography.bodySmall,
             )
             if (recordText != null) {
@@ -330,7 +330,7 @@ private fun CatalogExercise(
                     allowed = ModeRules.allowedModes(exercise),
                     onSelect = onMode,
                 )
-                Text("Повторы в программе", style = MaterialTheme.typography.bodySmall)
+                Text("Повторы рабочих подходов", style = MaterialTheme.typography.bodySmall)
                 ScrollRow {
                     Text("от", style = MaterialTheme.typography.bodySmall)
                     RepsPickerButton(exercise.programRepsMin) { min ->

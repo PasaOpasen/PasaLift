@@ -74,6 +74,10 @@ class CatalogAndProfileTest {
         planned.filter { it.kind == SetKind.BACKOFF }.forEach { set ->
             assertEquals(8, set.reps)
         }
+        val warmup = planned.filter { it.kind == SetKind.WARMUP }
+        assertTrue(warmup.isNotEmpty())
+        assertEquals(8, warmup.first().reps)
+        assertTrue(warmup.any { (it.reps ?: 0) < 8 })
     }
 
     @Test
@@ -120,6 +124,14 @@ class CatalogAndProfileTest {
         working.forEach { set ->
             assertEquals(5, set.reps, set.kind.name)
         }
+        val warmup = created.value.block.weeks.flatMap { week -> week.sessions }
+            .flatMap { session -> session.exercises }
+            .filter { it.exerciseId == MandatoryExercises.SQUAT_LOW_BAR }
+            .flatMap { it.sets }
+            .filter { it.kind == SetKind.WARMUP }
+        assertTrue(warmup.isNotEmpty())
+        assertTrue(warmup.any { it.reps == 8 })
+        assertTrue(warmup.any { (it.reps ?: 0) < 5 })
     }
 
     @Test
@@ -140,6 +152,41 @@ class CatalogAndProfileTest {
         )
         val backoff = adjusted.first { it.kind == SetKind.BACKOFF }
         assertTrue(backoff.reps in 4..5, backoff.reps.toString())
+    }
+
+    @Test
+    fun defaultStrengthRangeLeavesWarmupSchemeAlone() {
+        val bench = ExerciseCatalog().require(MandatoryExercises.BENCH)
+        assertEquals(3, bench.programRepsMin)
+        assertEquals(6, bench.programRepsMax)
+        val planned = SetPlanner.strengthSets(
+            exercise = bench,
+            predictedMaxKg = 120.0,
+            bodyWeightKg = 80.0,
+            weekInBlock = 1,
+            priority = true,
+            secondExposure = false,
+            calibration = false,
+        )
+        val warmup = planned.filter { it.kind == SetKind.WARMUP }
+        assertEquals(8, warmup.first().reps)
+        assertTrue(warmup.any { it.reps == 2 || it.reps == 4 })
+        planned.filter { it.kind != SetKind.WARMUP }.forEach { set ->
+            assertTrue((set.reps ?: 0) in 3..6, set.kind.name)
+        }
+        val calibrated = SetPlanner.strengthSets(
+            exercise = bench,
+            predictedMaxKg = null,
+            bodyWeightKg = 80.0,
+            weekInBlock = 1,
+            priority = true,
+            secondExposure = false,
+            calibration = true,
+        )
+        assertEquals(8, calibrated.first { it.kind == SetKind.WARMUP }.reps)
+        calibrated.filter { it.kind != SetKind.WARMUP }.forEach { set ->
+            assertTrue((set.reps ?: 0) in 3..6, set.kind.name)
+        }
     }
 
     @Test
