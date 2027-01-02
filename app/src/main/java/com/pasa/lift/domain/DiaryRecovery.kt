@@ -8,6 +8,8 @@ data class RecoveryState(
     val easierNextWeek: Boolean,
     val messages: List<String> = emptyList(),
     val currentWeekIndex: Int = 0,
+    val programId: String? = null,
+    val blockIndex: Int = 1,
 )
 
 object WeekShift {
@@ -92,12 +94,84 @@ object DiaryRecovery {
         }
         val weeks = program.weeks.toMutableList()
         if (rebuiltCurrent is DomainResult.Ok) {
-            weeks[currentIndex] = rebuiltCurrent.value
+            weeks[currentIndex] = ProgramRebuild.keepCompletedAndEdited(
+                current = current,
+                rebuilt = rebuiltCurrent.value,
+                diary = state.diary,
+                programId = state.programId.orEmpty(),
+                weekIndex = currentIndex,
+                blockIndex = state.blockIndex,
+            )
         }
         if (nextIndex < weeks.size && rebuiltNext is DomainResult.Ok) {
-            weeks[nextIndex] = rebuiltNext.value
+            val oldNext = nextWeek ?: rebuiltNext.value
+            weeks[nextIndex] = ProgramRebuild.keepCompletedAndEdited(
+                current = oldNext,
+                rebuilt = rebuiltNext.value,
+                diary = state.diary,
+                programId = state.programId.orEmpty(),
+                weekIndex = nextIndex,
+                blockIndex = state.blockIndex,
+            )
         }
         return state.copy(program = program.copy(weeks = weeks), easierNextWeek = easierRepeat)
+    }
+
+    fun replayEstimates(catalog: ExerciseCatalog, profile: UserProfile, diary: Diary): UserProfile {
+        val seeded = profile.estimates.mapValues { (_, estimate) ->
+            estimate.copy(
+                predictedMaxKg = recordMax(catalog, profile, estimate) ?: estimate.predictedMaxKg,
+                consecutiveDrops = 0,
+                lastUpdatedWorkoutId = null,
+            )
+        }
+        var next = profile.copy(estimates = seeded, workingWeightsKg = emptyMap())
+        diary.workouts.filter { it.completed }.forEach { workout ->
+            workout.exercises.forEach { logged ->
+                val exercise = catalog.withProfile(next).firstOrNull { it.id == logged.exerciseId } ?: return@forEach
+                next = updateStrengthEstimate(next, exercise, logged, workout.id, mutableListOf())
+                next = updateNonStrengthProgress(next, exercise, logged)
+            }
+        }
+        return next
+    }
+
+    fun previewProfile(catalog: ExerciseCatalog, profile: UserProfile, logged: LoggedExercise): UserProfile {
+        val exercise = catalog.withProfile(profile).firstOrNull { it.id == logged.exerciseId } ?: return profile
+        val next = updateStrengthEstimate(profile, exercise, logged, "preview", mutableListOf())
+        return updateNonStrengthProgress(next, exercise, logged)
+    }
+
+    fun previewChanges(catalog: ExerciseCatalog, profile: UserProfile, logged: List<LoggedExercise>): List<String> {
+        val lines = mutableListOf<String>()
+        var next = profile
+        logged.forEach { item ->
+            val exercise = catalog.withProfile(next).firstOrNull { it.id == item.exerciseId } ?: return@forEach
+            val before = next.estimates[exercise.id]?.predictedMaxKg
+            next = updateStrengthEstimate(next, exercise, item, "preview", mutableListOf())
+            val after = next.estimates[exercise.id]?.predictedMaxKg
+            if (before != null && after != null && kotlin.math.abs(before - after) > 0.01) {
+                lines += "Максимум «${exercise.name}»: ${formatPreviewKg(before)} → ${formatPreviewKg(after)} кг"
+            } else if (before == null && after != null) {
+                lines += "Появится максимум «${exercise.name}»: ${formatPreviewKg(after)} кг"
+            }
+        }
+        if (lines.isEmpty()) {
+            lines += "Предполагаемые максимумы не изменятся."
+        }
+        return lines
+    }
+
+    private fun recordMax(catalog: ExerciseCatalog, profile: UserProfile, estimate: LiftEstimate): Double? {
+        val exercise = catalog.withProfile(profile).firstOrNull { it.id == estimate.exerciseId } ?: return null
+        val weight = estimate.recordWeightKg ?: return null
+        val reps = estimate.recordReps ?: return null
+        val system = PredictedDailyMax.systemWeightKg(exercise, weight, profile.bodyWeightKg) ?: return null
+        return PredictedDailyMax.estimate(system, reps, estimate.recordRpe)
+    }
+
+    private fun formatPreviewKg(value: Double): String {
+        return if (value == value.toInt().toDouble()) value.toInt().toString() else value.toString().replace('.', ',')
     }
 
     private fun updateStrengthEstimate(
@@ -163,7 +237,7 @@ object DiaryRecovery {
         return profile.copy(workingWeightsKg = weights)
     }
 
-    private fun needsEasierWeek(
+    fun needsEasierWeek(
         before: UserProfile,
         after: UserProfile,
         exercise: Exercise,

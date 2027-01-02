@@ -48,6 +48,13 @@ import com.pasa.lift.domain.WeightAccounting
 import com.pasa.lift.domain.WeightMath
 import kotlinx.coroutines.delay
 
+private enum class CatalogFilter(val label: String) {
+    ALL("все"),
+    NO_MAX("без максимума"),
+    DISABLED("выключенные"),
+    CUSTOM("свои"),
+}
+
 private data class RecordDraft(
     val weight: String = "",
     val reps: Int? = null,
@@ -64,6 +71,8 @@ fun CatalogScreen(
     var newName by remember { mutableStateOf("") }
     var newPattern by remember { mutableStateOf(MovementPattern.CORE) }
     var newMode by remember { mutableStateOf(TrainingMode.CORE_SKILL) }
+    var newAccounting by remember { mutableStateOf(WeightAccounting.EXTERNAL) }
+    var filter by remember { mutableStateOf(CatalogFilter.ALL) }
     var renameTarget by remember { mutableStateOf<Exercise?>(null) }
     var renameValue by remember { mutableStateOf("") }
     var deleteTarget by remember { mutableStateOf<Exercise?>(null) }
@@ -73,7 +82,7 @@ fun CatalogScreen(
     LaunchedEffect(focusExerciseId, state.exercises) {
         val id = focusExerciseId ?: return@LaunchedEffect
         expanded[id] = true
-        var index = 1
+        var index = 2
         CategoryRules.displayOrder.forEach { category ->
             val group = CategoryRules.exercisesInPrimaryGroup(state.exercises, category)
             if (group.isEmpty()) return@forEach
@@ -96,8 +105,27 @@ fun CatalogScreen(
         item(key = "intro") {
             Text("Здесь можно на глобальном уровне включить доступные для программы упражнения и зафиксировать свои рекорды.")
         }
+        item(key = "filter") {
+            ScrollRow {
+                CatalogFilter.entries.forEach { item ->
+                    ScrollChip(
+                        selected = filter == item,
+                        onClick = { filter = item },
+                        label = item.label,
+                    )
+                }
+            }
+        }
         CategoryRules.displayOrder.forEach { category ->
-            val group = CategoryRules.exercisesInPrimaryGroup(state.exercises, category)
+            val group = CategoryRules.exercisesInPrimaryGroup(state.exercises, category).filter { exercise ->
+                val estimate = state.snapshot.profile.estimates[exercise.id]
+                when (filter) {
+                    CatalogFilter.ALL -> true
+                    CatalogFilter.NO_MAX -> estimate?.predictedMaxKg == null
+                    CatalogFilter.DISABLED -> exercise.disabled
+                    CatalogFilter.CUSTOM -> !exercise.mandatory
+                }
+            }
             if (group.isEmpty()) return@forEach
             item(key = "category-${category.name}") {
                 Text(Labels.category(category), style = MaterialTheme.typography.titleMedium)
@@ -181,6 +209,22 @@ fun CatalogScreen(
                 }
             }
         }
+        item(key = "add-accounting") {
+            ScrollRow {
+                listOf(
+                    WeightAccounting.EXTERNAL,
+                    WeightAccounting.BODYWEIGHT_ONLY,
+                    WeightAccounting.BODYWEIGHT_PLUS_LOAD,
+                    WeightAccounting.TIME,
+                ).forEach { accounting ->
+                    ScrollChip(
+                        selected = newAccounting == accounting,
+                        onClick = { newAccounting = accounting },
+                        label = Labels.accounting(accounting),
+                    )
+                }
+            }
+        }
         item(key = "add-mode") {
             ModePickerButton(
                 current = newMode,
@@ -201,7 +245,7 @@ fun CatalogScreen(
         }
         item(key = "add-button") {
             Button(onClick = {
-                viewModel.addCustom(newName, newPattern, newMode)
+                viewModel.addCustom(newName, newPattern, newMode, newAccounting)
                 newName = ""
             }) { Text("Добавить", maxLines = 1, softWrap = false) }
         }
@@ -315,7 +359,14 @@ private fun CatalogExercise(
             if (recordText != null) {
                 OneLineText(recordText, style = MaterialTheme.typography.bodySmall)
             }
-            if (shownMax != null) {
+            val recordMax = liveMax
+            if (recordMax != null) {
+                OneLineText("Максимум рекорда: ${Labels.formatKg(recordMax)} кг", style = MaterialTheme.typography.bodySmall)
+            }
+            val trained = estimate?.lastUpdatedWorkoutId != null
+            if (trained && estimate?.predictedMaxKg != null) {
+                OneLineText("Текущий максимум: ${Labels.formatKg(estimate.predictedMaxKg)} кг", style = MaterialTheme.typography.bodySmall)
+            } else if (recordMax == null && shownMax != null) {
                 OneLineText("Максимум: ${Labels.formatKg(shownMax)} кг", style = MaterialTheme.typography.bodySmall)
             }
         }
@@ -346,6 +397,7 @@ private fun CatalogExercise(
                     RepsPickerButton(draft.reps) { onDraft(draft.copy(reps = it)) }
                     RpePickerButton(draft.rpe) { value -> onDraft(draft.copy(rpe = value ?: RpeScale.DEFAULT)) }
                 }
+                Labels.weightError(draft.weight)?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                 if (!exercise.mandatory) {
                     CategoryRules.displayOrder.forEach { category ->
                         val current = exercise.categories.firstOrNull { it.category == category }

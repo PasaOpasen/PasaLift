@@ -142,6 +142,26 @@ object ProfileRules {
         return missing
     }
 
+    fun updatedRecordEstimate(
+        current: LiftEstimate?,
+        exerciseId: String,
+        recordMaxKg: Double,
+        weightKg: Double,
+        reps: Int,
+        rpe: Double,
+    ): LiftEstimate {
+        val trained = current?.lastUpdatedWorkoutId != null
+        return LiftEstimate(
+            exerciseId = exerciseId,
+            predictedMaxKg = if (trained) current!!.predictedMaxKg else recordMaxKg,
+            lastUpdatedWorkoutId = current?.lastUpdatedWorkoutId,
+            consecutiveDrops = current?.consecutiveDrops ?: 0,
+            recordWeightKg = weightKg,
+            recordReps = reps,
+            recordRpe = rpe,
+        )
+    }
+
     fun prioritiesNeedCalibration(profile: UserProfile): Boolean {
         return profile.priorityExerciseIds.any { id ->
             profile.estimates[id]?.predictedMaxKg == null && profile.workingWeightsKg[id] == null

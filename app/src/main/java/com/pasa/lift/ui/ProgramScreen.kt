@@ -9,9 +9,13 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
@@ -64,6 +68,7 @@ fun ProgramScreen(
     viewModel: PasaLiftViewModel,
     modifier: Modifier = Modifier,
     onCreateProgram: () -> Unit = {},
+    onEditProgram: () -> Unit = {},
 ) {
     val state = viewModel.state
     val programs = state.snapshot.programs
@@ -72,8 +77,17 @@ fun ProgramScreen(
     var replaceKey by remember { mutableStateOf<Triple<Int, Int, Int>?>(null) }
     var renameOpen by remember { mutableStateOf(false) }
     var renameName by remember { mutableStateOf("") }
+    var copyOpen by remember { mutableStateOf(false) }
+    var copyName by remember { mutableStateOf("") }
     var deleteId by remember { mutableStateOf<String?>(null) }
     var historyOpen by remember { mutableStateOf(false) }
+    var skipConfirm by remember { mutableStateOf(false) }
+    var recordPreview by remember { mutableStateOf<List<LoggedExercise>?>(null) }
+    var extraPicker by remember { mutableStateOf(false) }
+    var editingWorkoutId by remember { mutableStateOf<String?>(null) }
+    var replaceCurrent by remember { mutableStateOf<Int?>(null) }
+    var addCurrent by remember { mutableStateOf(false) }
+    val listState = rememberLazyListState()
     val completedCount = state.snapshot.diary.workouts.count { workout ->
         workout.completed && (active == null || workout.programId == null || workout.programId == active.id)
     }
@@ -128,7 +142,19 @@ fun ProgramScreen(
         )
     }
 
+    val finished = active != null && SessionProgress.isProgramCompleted(active, state.snapshot.diary)
+    val currentItemIndex = if (active == null || program == null) {
+        0
+    } else {
+        2 + (if (finished) 1 else 0) + (if (state.snapshot.profile.manualSubstitutions.isNotEmpty()) 1 else 0)
+    }
+    androidx.compose.runtime.LaunchedEffect(active?.id, state.snapshot.currentWeekIndex, state.snapshot.currentSessionIndex, state.loaded) {
+        if (state.loaded && active != null && session != null) {
+            listState.animateScrollToItem(currentItemIndex)
+        }
+    }
     LazyColumn(
+        state = listState,
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(8.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -164,11 +190,41 @@ fun ProgramScreen(
                         renameName = active.name
                         renameOpen = true
                     }) { Text("Переименовать", maxLines = 1, softWrap = false) }
+                    TextButton(onClick = onEditProgram) { Text("Изменить", maxLines = 1, softWrap = false) }
+                    TextButton(onClick = {
+                        copyName = "${active.name} копия"
+                        copyOpen = true
+                    }) { Text("Копия", maxLines = 1, softWrap = false) }
                     DeleteIconButton(onClick = { deleteId = active.id })
                     TextButton(
                         onClick = { viewModel.undo() },
                         enabled = state.canUndo,
                     ) { Text("Отменить", maxLines = 1, softWrap = false) }
+                }
+            }
+            if (finished) {
+                item(key = "finished") {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Программа закончена.")
+                        Button(onClick = { viewModel.startNextBlock() }, modifier = Modifier.fillMaxWidth()) {
+                            Text("Следующий блок", maxLines = 1, softWrap = false)
+                        }
+                    }
+                }
+            }
+            if (state.snapshot.profile.manualSubstitutions.isNotEmpty()) {
+                item(key = "subs") {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("Закреплённые замены", style = MaterialTheme.typography.titleSmall)
+                        state.snapshot.profile.manualSubstitutions.forEach { substitution ->
+                            val from = state.exercises.firstOrNull { it.id == substitution.fromExerciseId }?.name ?: substitution.fromExerciseId
+                            val to = state.exercises.firstOrNull { it.id == substitution.toExerciseId }?.name ?: substitution.toExerciseId
+                            ScrollRow {
+                                OneLineText("$from → $to")
+                                DeleteIconButton(onClick = { viewModel.clearManualSubstitution(substitution.fromExerciseId) })
+                            }
+                        }
+                    }
                 }
             }
             if (session != null) {
@@ -190,7 +246,16 @@ fun ProgramScreen(
                             Text("Текущая тренировка", style = MaterialTheme.typography.titleMedium)
                         }
                         if (currentWorkoutOpen) {
-                        Text("День: ${Labels.weekday(session.weekday)}", style = MaterialTheme.typography.titleSmall)
+                        val today = state.snapshot.diary.workouts.firstOrNull { workout ->
+                            workout.programId == active.id &&
+                                workout.weekIndex == state.snapshot.currentWeekIndex &&
+                                workout.sessionIndex == state.snapshot.currentSessionIndex &&
+                                workout.blockIndex == active.block.blockIndex
+                        }
+                        Text(
+                            "День: ${Labels.weekday(session.weekday)}" + Labels.date(today?.loggedAtMillis).let { if (it.isBlank()) "" else " · $it" },
+                            style = MaterialTheme.typography.titleSmall,
+                        )
                         session.exercises.forEachIndexed { exerciseIndex, exercise ->
                             val catalogExercise = state.exercises.firstOrNull { it.id == exercise.exerciseId }
                             ScrollRow {
@@ -219,6 +284,29 @@ fun ProgramScreen(
                                         )
                                     },
                                 )
+                                TextButton(onClick = { replaceCurrent = exerciseIndex }) {
+                                    Text("Заменить", maxLines = 1, softWrap = false)
+                                }
+                            }
+                            if (replaceCurrent == exerciseIndex) {
+                                ScrollRow {
+                                    state.exercises.filter {
+                                        it.pattern == exercise.pattern &&
+                                            ExerciseAvailability.isAvailable(it, viewModel.currentEngine().generationProfile()) &&
+                                            ProgramEditorRules.canInclude(it, state.snapshot.profile)
+                                    }.forEach { candidate ->
+                                        TextButton(onClick = {
+                                            persistDraft()
+                                            viewModel.replaceExercise(
+                                                state.snapshot.currentWeekIndex,
+                                                state.snapshot.currentSessionIndex,
+                                                exerciseIndex,
+                                                candidate.id,
+                                            )
+                                            replaceCurrent = null
+                                        }) { Text(candidate.name, maxLines = 1, softWrap = false) }
+                                    }
+                                }
                             }
                             catalogExercise?.let { OneLineText(CategoryRules.describe(it), style = MaterialTheme.typography.bodySmall) }
                             OneLineText("отдых ${Labels.rest(exercise.rest.prescribedSeconds)}", style = MaterialTheme.typography.bodySmall)
@@ -226,6 +314,7 @@ fun ProgramScreen(
                             sets.forEachIndexed { index, draft ->
                                 DiarySetRow(
                                     draft = draft,
+                                    bodyWeightKg = state.snapshot.profile.bodyWeightKg,
                                     onChange = { next ->
                                         if (draft.completed) return@DiarySetRow
                                         var updated = updateDraft(drafts, exercise.exerciseId, index) { next }
@@ -282,17 +371,13 @@ fun ProgramScreen(
                                 persistDraft(nextDrafts = updated)
                             }) { Text("Добавить подход", maxLines = 1, softWrap = false) }
                         }
+                        TextButton(onClick = { addCurrent = true }) {
+                            Text("Добавить упражнение", maxLines = 1, softWrap = false)
+                        }
                         Text("Работа вне плана")
-                        OutlinedTextField(
-                            extraName,
-                            {
-                                extraName = it
-                                persistDraft(nextExtraName = it)
-                            },
-                            label = { Text("Имя упражнения из каталога") },
-                            modifier = Modifier.fillMaxWidth(),
-                            singleLine = true,
-                        )
+                        TextButton(onClick = { extraPicker = true }) {
+                            Text(extraName.ifBlank { "Выбрать упражнение" }, maxLines = 1, softWrap = false)
+                        }
                         val extraExercise = state.exercises.firstOrNull { it.name.equals(extraName.trim(), ignoreCase = true) }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -303,11 +388,15 @@ fun ProgramScreen(
                             Box(Modifier.width(SetKindWidth), contentAlignment = Alignment.CenterStart) {
                                 OneLineText("вне плана", style = MaterialTheme.typography.bodySmall)
                             }
-                            CompactWeightInputField(extraWeight) { extraWeight = it }
+                            CompactWeightInputField(
+                                extraWeight,
+                                placeholder = if (extraExercise?.accounting == WeightAccounting.BODYWEIGHT_PLUS_LOAD) "+кг" else "кг",
+                            ) { extraWeight = it }
                             RepsPickerButton(extraReps, compact = true) { extraReps = it }
                             RpePickerButton(extraRpe, compact = true) { extraRpe = it ?: RpeScale.DEFAULT }
                             Spacer(Modifier.width(SetDeleteWidth))
                         }
+                        Labels.weightError(extraWeight)?.let { OneLineText(it, style = MaterialTheme.typography.bodySmall) }
                         Button(onClick = {
                             if (WeightMath.validateInputKg(extraWeight) is DomainResult.Err) {
                                 viewModel.showMessage("Укажите вес подхода: число не меньше 0 и кратное 2.5 кг.")
@@ -326,6 +415,7 @@ fun ProgramScreen(
                         extraSets.forEachIndexed { index, draft ->
                             DiarySetRow(
                                 draft = draft,
+                                bodyWeightKg = state.snapshot.profile.bodyWeightKg,
                                 onChange = { next ->
                                     if (draft.completed) return@DiarySetRow
                                     val updated = recalculateLogged(
@@ -372,11 +462,11 @@ fun ProgramScreen(
                                 if (extra != null && extraSets.isNotEmpty()) {
                                     logged += LoggedExercise(extra.id, extraSets.map { it.toLoggedSet() }, planned = false)
                                 }
-                                viewModel.completeWorkout(note, logged)
+                                recordPreview = logged
                             },
                             modifier = Modifier.fillMaxWidth(),
                         ) { Text("Записать тренировку", maxLines = 1, softWrap = false) }
-                        Button(onClick = { viewModel.missWorkout() }, modifier = Modifier.fillMaxWidth()) {
+                        Button(onClick = { skipConfirm = true }, modifier = Modifier.fillMaxWidth()) {
                             Text("Пропустить тренировку", maxLines = 1, softWrap = false)
                         }
                         }
@@ -403,6 +493,7 @@ fun ProgramScreen(
                         onToggleWeek = { weekExpanded[weekIndex] = !weekOpen },
                         dayExpanded = dayExpanded,
                         programId = active.id,
+                        blockIndex = active.block.blockIndex,
                         replaceKey = replaceKey,
                         onReplaceKey = { replaceKey = it },
                     )
@@ -426,8 +517,16 @@ fun ProgramScreen(
             }
             history.asReversed().forEach { workout ->
                 item(key = "history-${workout.id}") {
-                    val status = if (workout.completed) "выполнена" else "пропущена"
-                    OneLineText("Тренировка $status" + (workout.note?.let { " · $it" } ?: ""))
+                    HistoryWorkout(
+                        workout = workout,
+                        exercises = state.exercises,
+                        editing = editingWorkoutId == workout.id,
+                        onEdit = { editingWorkoutId = if (editingWorkoutId == workout.id) null else workout.id },
+                        onSave = { exercises, note ->
+                            viewModel.correctWorkout(workout.id, exercises, note)
+                            editingWorkoutId = null
+                        },
+                    )
                 }
             }
         }
@@ -444,6 +543,94 @@ fun ProgramScreen(
                 viewModel.renameProgram(active.id, renameName)
                 renameOpen = false
             },
+        )
+    }
+    if (copyOpen && active != null) {
+        NameDialog(
+            title = "Скопировать программу",
+            value = copyName,
+            confirm = "Скопировать",
+            onValue = { copyName = it },
+            onDismiss = { copyOpen = false },
+            onConfirm = {
+                if (viewModel.copyProgram(active.id, copyName)) {
+                    copyOpen = false
+                }
+            },
+        )
+    }
+    if (skipConfirm) {
+        AlertDialog(
+            onDismissRequest = { skipConfirm = false },
+            title = { Text("Пропустить тренировку?") },
+            text = { Text("Неделя сдвинется. Этот день не будет считаться выполненным.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    viewModel.missWorkout()
+                    skipConfirm = false
+                }) { Text("Пропустить") }
+            },
+            dismissButton = { TextButton(onClick = { skipConfirm = false }) { Text("Отмена") } },
+        )
+    }
+    recordPreview?.let { logged ->
+        val lines = viewModel.previewWorkout(logged)
+        AlertDialog(
+            onDismissRequest = { recordPreview = null },
+            title = { Text("Записать тренировку?") },
+            text = { Text(lines.joinToString("\n")) },
+            confirmButton = {
+                TextButton(onClick = {
+                    viewModel.completeWorkout(note, logged)
+                    recordPreview = null
+                }) { Text("Записать") }
+            },
+            dismissButton = { TextButton(onClick = { recordPreview = null }) { Text("Отмена") } },
+        )
+    }
+    if (extraPicker) {
+        AlertDialog(
+            onDismissRequest = { extraPicker = false },
+            title = { Text("Упражнение вне плана") },
+            text = {
+                Column(
+                    modifier = Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    state.exercises.filter { !it.disabled }.forEach { exercise ->
+                        TextButton(onClick = {
+                            extraName = exercise.name
+                            persistDraft(nextExtraName = exercise.name)
+                            extraPicker = false
+                        }) { Text(exercise.name, maxLines = 1, softWrap = false) }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { extraPicker = false }) { Text("Закрыть") } },
+        )
+    }
+    if (addCurrent && session != null) {
+        AlertDialog(
+            onDismissRequest = { addCurrent = false },
+            title = { Text("Добавить упражнение") },
+            text = {
+                Column(
+                    modifier = Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    state.exercises.filter { exercise ->
+                        session.exercises.none { it.exerciseId == exercise.id } &&
+                            ProgramEditorRules.canInclude(exercise, state.snapshot.profile)
+                    }.forEach { exercise ->
+                        TextButton(onClick = {
+                            persistDraft()
+                            viewModel.addExercise(state.snapshot.currentWeekIndex, state.snapshot.currentSessionIndex, exercise.id)
+                            addCurrent = false
+                        }) { Text(exercise.name, maxLines = 1, softWrap = false) }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { addCurrent = false }) { Text("Закрыть") } },
         )
     }
     deleteId?.let { id ->
@@ -501,6 +688,7 @@ private fun WeekBlock(
     onToggleWeek: () -> Unit,
     dayExpanded: MutableMap<String, Boolean>,
     programId: String,
+    blockIndex: Int,
     replaceKey: Triple<Int, Int, Int>?,
     onReplaceKey: (Triple<Int, Int, Int>?) -> Unit,
 ) {
@@ -526,6 +714,7 @@ private fun WeekBlock(
             programId = programId,
             weekIndex = weekIndex,
             sessionIndex = sessionIndex,
+            blockIndex = blockIndex,
         )
         val dayKey = "$weekIndex-$sessionIndex"
         val dayOpen = ProgramPlanReveal.dayOpen(dayExpanded[dayKey], completedDay)
@@ -543,6 +732,7 @@ private fun WeekBlock(
                 ),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
+            var addOpen by remember(dayKey) { mutableStateOf(false) }
             ScrollRow {
                 ExpandIconButton(
                     expanded = dayOpen,
@@ -551,6 +741,14 @@ private fun WeekBlock(
                 OneLineText(
                     buildString {
                         append("День ${sessionIndex + 1} · ${Labels.weekday(session.weekday)}")
+                        val loggedAt = state.snapshot.diary.workouts.firstOrNull { workout ->
+                            workout.programId == programId &&
+                                workout.weekIndex == weekIndex &&
+                                workout.sessionIndex == sessionIndex &&
+                                workout.blockIndex == blockIndex
+                        }?.loggedAtMillis
+                        val date = Labels.date(loggedAt)
+                        if (date.isNotBlank()) append(" · $date")
                         if (currentDay) append(" · текущий")
                         if (completedDay) append(" · выполнен")
                     },
@@ -585,6 +783,34 @@ private fun WeekBlock(
                     canMoveDown = exerciseIndex < session.exercises.lastIndex,
                     replaceKey = replaceKey,
                     onReplaceKey = onReplaceKey,
+                )
+            }
+            if (editable) {
+                TextButton(onClick = { addOpen = true }) {
+                    Text("Добавить упражнение", maxLines = 1, softWrap = false)
+                }
+            }
+            if (addOpen) {
+                AlertDialog(
+                    onDismissRequest = { addOpen = false },
+                    title = { Text("Добавить упражнение") },
+                    text = {
+                        Column(
+                            modifier = Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            state.exercises.filter { candidate ->
+                                session.exercises.none { it.exerciseId == candidate.id } &&
+                                    ProgramEditorRules.canInclude(candidate, state.snapshot.profile)
+                            }.forEach { candidate ->
+                                TextButton(onClick = {
+                                    viewModel.addExercise(weekIndex, sessionIndex, candidate.id)
+                                    addOpen = false
+                                }) { Text(candidate.name, maxLines = 1, softWrap = false) }
+                            }
+                        }
+                    },
+                    confirmButton = { TextButton(onClick = { addOpen = false }) { Text("Закрыть") } },
                 )
             }
         }
@@ -628,9 +854,15 @@ private fun ProgramExercise(
                 set = set,
                 editable = editable,
                 onRemove = { viewModel.removeSet(weekIndex, sessionIndex, exerciseIndex, setIndex) },
+                onChange = { reps, rpe, weight, added ->
+                    viewModel.updatePlannedSet(weekIndex, sessionIndex, exerciseIndex, setIndex, reps, rpe, weight, added)
+                },
             )
         }
         if (editable) {
+            TextButton(onClick = { viewModel.addPlannedSet(weekIndex, sessionIndex, exerciseIndex) }) {
+                Text("Добавить подход", maxLines = 1, softWrap = false)
+            }
             TextButton(onClick = { onReplaceKey(Triple(weekIndex, sessionIndex, exerciseIndex)) }) {
                 Text("Заменить упражнение", maxLines = 1, softWrap = false)
             }
@@ -655,10 +887,13 @@ private fun ProgramExercise(
 @Composable
 private fun DiarySetRow(
     draft: SetDraft,
+    bodyWeightKg: Double? = null,
+    correction: Boolean = false,
     onChange: (SetDraft) -> Unit,
     onToggle: (Boolean) -> Unit,
     onDelete: () -> Unit,
 ) {
+    val editable = correction || !draft.completed
     Column(verticalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -673,12 +908,13 @@ private fun DiarySetRow(
             }
             CompactWeightInputField(
                 value = draft.weightText,
-                enabled = !draft.completed,
+                enabled = editable,
+                placeholder = if (draft.usesAddedLoad) "+кг" else "кг",
                 onValue = { onChange(draft.copy(weightText = it, adjustedHint = null)) },
             )
             RepsPickerButton(
                 reps = draft.reps,
-                enabled = !draft.completed,
+                enabled = editable,
                 compact = true,
                 onSelect = { onChange(draft.copy(reps = it, adjustedHint = null)) },
             )
@@ -686,7 +922,7 @@ private fun DiarySetRow(
                 if (draft.kind != SetKind.WARMUP) {
                     RpePickerButton(
                         rpe = draft.rpe,
-                        enabled = !draft.completed,
+                        enabled = editable,
                         allowClear = draft.kind != SetKind.TOP && draft.kind != SetKind.CALIBRATION,
                         targetRpe = draft.targetRpe,
                         compact = true,
@@ -695,10 +931,19 @@ private fun DiarySetRow(
                 }
             }
             Box(Modifier.width(SetDeleteWidth), contentAlignment = Alignment.Center) {
-                if (!draft.completed) {
+                if (editable && !correction) {
                     DeleteIconButton(onClick = onDelete, compact = true)
                 }
             }
+        }
+        Labels.weightError(draft.weightText)?.let { OneLineText(it, style = MaterialTheme.typography.bodySmall) }
+        if (draft.usesAddedLoad) {
+            val added = (WeightMath.validateInputKg(draft.weightText) as? DomainResult.Ok)?.value
+            val total = if (added != null && bodyWeightKg != null) added + bodyWeightKg else null
+            OneLineText(
+                "отягощение" + (total?.let { " · всего ${Labels.formatKg(it)} кг" } ?: ""),
+                style = MaterialTheme.typography.bodySmall,
+            )
         }
         draft.adjustedHint?.let { OneLineText(it, style = MaterialTheme.typography.bodySmall) }
     }
@@ -709,30 +954,118 @@ private fun PlannedSetRow(
     set: PlannedSet,
     editable: Boolean,
     onRemove: () -> Unit,
+    onChange: (Int?, Double?, Double?, Double?) -> Unit,
 ) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(Modifier.width(SetKindWidth), contentAlignment = Alignment.CenterStart) {
-            OneLineText(Labels.setKind(set.kind), style = MaterialTheme.typography.bodySmall)
-        }
-        Box(Modifier.width(SetRepsWidth), contentAlignment = Alignment.CenterStart) {
-            OneLineText(Labels.plannedReps(set), style = MaterialTheme.typography.bodySmall)
-        }
-        Box(Modifier.width(CompactWeightFieldWidth), contentAlignment = Alignment.CenterStart) {
-            OneLineText(Labels.plannedWeight(set), style = MaterialTheme.typography.bodySmall)
-        }
-        Box(Modifier.width(SetRpeWidth), contentAlignment = Alignment.CenterStart) {
-            OneLineText(Labels.plannedRpe(set), style = MaterialTheme.typography.bodySmall)
-        }
-        Box(Modifier.width(SetRemoveWidth), contentAlignment = Alignment.CenterStart) {
+    val added = set.addedWeightKg != null
+    var weightText by remember(set.weightKg, set.addedWeightKg) {
+        mutableStateOf((set.addedWeightKg ?: set.weightKg)?.let(Labels::formatKg).orEmpty())
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.width(SetKindWidth), contentAlignment = Alignment.CenterStart) {
+                OneLineText(Labels.setKind(set.kind), style = MaterialTheme.typography.bodySmall)
+            }
             if (editable) {
-                TextButton(onClick = onRemove) {
-                    Text("Убрать", maxLines = 1, softWrap = false)
+                RepsPickerButton(set.reps, compact = true) { reps ->
+                    onChange(reps, set.targetRpe, set.weightKg, set.addedWeightKg)
+                }
+                CompactWeightInputField(weightText, placeholder = if (added) "+кг" else "кг") { text ->
+                    weightText = text
+                    val parsed = WeightMath.validateInputKg(text)
+                    if (parsed is DomainResult.Ok) {
+                        if (added) onChange(set.reps, set.targetRpe, null, parsed.value) else onChange(set.reps, set.targetRpe, parsed.value, null)
+                    }
+                }
+                if (set.kind != SetKind.WARMUP) {
+                    RpePickerButton(set.targetRpe, compact = true, allowClear = true) { rpe ->
+                        onChange(set.reps, rpe, set.weightKg, set.addedWeightKg)
+                    }
+                }
+                TextButton(onClick = onRemove) { Text("Убрать", maxLines = 1, softWrap = false) }
+            } else {
+                Box(Modifier.width(SetRepsWidth), contentAlignment = Alignment.CenterStart) {
+                    OneLineText(Labels.plannedReps(set), style = MaterialTheme.typography.bodySmall)
+                }
+                Box(Modifier.width(CompactWeightFieldWidth), contentAlignment = Alignment.CenterStart) {
+                    OneLineText(Labels.plannedWeight(set), style = MaterialTheme.typography.bodySmall)
+                }
+                Box(Modifier.width(SetRpeWidth), contentAlignment = Alignment.CenterStart) {
+                    OneLineText(Labels.plannedRpe(set), style = MaterialTheme.typography.bodySmall)
                 }
             }
+        }
+        if (editable) {
+            Labels.weightError(weightText)?.let { OneLineText(it, style = MaterialTheme.typography.bodySmall) }
+        }
+    }
+}
+
+@Composable
+private fun HistoryWorkout(
+    workout: com.pasa.lift.domain.WorkoutLog,
+    exercises: List<com.pasa.lift.domain.Exercise>,
+    editing: Boolean,
+    onEdit: () -> Unit,
+    onSave: (List<LoggedExercise>, String?) -> Unit,
+) {
+    var drafts by remember(workout.id, editing) {
+        mutableStateOf(workout.exercises.map { logged ->
+            logged to logged.sets.map { set ->
+                SetDraft(
+                    kind = set.kind,
+                    weightText = (set.addedWeightKg ?: set.weightKg)?.let(Labels::formatKg).orEmpty(),
+                    reps = set.reps,
+                    rpe = set.rpe,
+                    usesAddedLoad = set.addedWeightKg != null,
+                    completed = set.completed,
+                )
+            }
+        })
+    }
+    var note by remember(workout.id, editing) { mutableStateOf(workout.note.orEmpty()) }
+    val status = if (workout.completed) "выполнена" else "пропущена"
+    val date = Labels.date(workout.loggedAtMillis)
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        OneLineText("Тренировка $status" + (if (date.isBlank()) "" else " · $date") + (workout.note?.let { " · $it" } ?: ""))
+        workout.exercises.forEach { logged ->
+            val name = exercises.firstOrNull { it.id == logged.exerciseId }?.name ?: logged.exerciseId
+            logged.sets.forEach { set ->
+                val weight = set.addedWeightKg?.let { "+${Labels.formatKg(it)}" } ?: set.weightKg?.let(Labels::formatKg).orEmpty()
+                OneLineText("$name · ${Labels.setKind(set.kind)} · $weight кг · ${set.reps ?: "—"} · ${set.rpe?.let { "RPE ${Labels.formatRpe(it)}" } ?: ""}")
+            }
+        }
+        if (workout.completed) {
+            TextButton(onClick = onEdit) { Text(if (editing) "Закрыть правку" else "Поправить", maxLines = 1, softWrap = false) }
+        }
+        if (editing) {
+            OutlinedTextField(note, { note = it }, label = { Text("Заметка") }, modifier = Modifier.fillMaxWidth())
+            drafts.forEachIndexed { exerciseIndex, (logged, sets) ->
+                val name = exercises.firstOrNull { it.id == logged.exerciseId }?.name ?: logged.exerciseId
+                Text(name, style = MaterialTheme.typography.titleSmall)
+                sets.forEachIndexed { setIndex, draft ->
+                    DiarySetRow(
+                        draft = draft,
+                        correction = true,
+                        onChange = { next ->
+                            drafts = drafts.mapIndexed { index, item ->
+                                if (index != exerciseIndex) item else item.first to item.second.mapIndexed { i, set -> if (i == setIndex) next else set }
+                            }
+                        },
+                        onToggle = {},
+                        onDelete = {},
+                    )
+                }
+            }
+            Button(onClick = {
+                onSave(
+                    drafts.map { (logged, sets) -> logged.copy(sets = sets.map { it.toLoggedSet().copy(completed = true) }) },
+                    note.ifBlank { null },
+                )
+            }) { Text("Сохранить запись", maxLines = 1, softWrap = false) }
         }
     }
 }

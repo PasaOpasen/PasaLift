@@ -43,10 +43,10 @@ class CatalogAndProfileTest {
     fun jsonStoresProgramRepRangesAndCatalogOverrideApplies() {
         val catalog = ExerciseCatalog()
         val bench = catalog.require(MandatoryExercises.BENCH)
-        assertEquals(3, bench.programRepsMin)
-        assertEquals(6, bench.programRepsMax)
+        assertEquals(2, bench.programRepsMin)
+        assertEquals(10, bench.programRepsMax)
         val hack = catalog.require(MandatoryExercises.SQUAT_HACK)
-        assertEquals(6, hack.programRepsMin)
+        assertEquals(4, hack.programRepsMin)
         assertEquals(12, hack.programRepsMax)
         val overridden = catalog.withProfile(
             UserProfile(programRepRanges = mapOf(MandatoryExercises.BENCH to ProgramRepRange(4, 5))),
@@ -157,8 +157,8 @@ class CatalogAndProfileTest {
     @Test
     fun defaultStrengthRangeLeavesWarmupSchemeAlone() {
         val bench = ExerciseCatalog().require(MandatoryExercises.BENCH)
-        assertEquals(3, bench.programRepsMin)
-        assertEquals(6, bench.programRepsMax)
+        assertEquals(2, bench.programRepsMin)
+        assertEquals(10, bench.programRepsMax)
         val planned = SetPlanner.strengthSets(
             exercise = bench,
             predictedMaxKg = 120.0,
@@ -172,7 +172,7 @@ class CatalogAndProfileTest {
         assertEquals(8, warmup.first().reps)
         assertTrue(warmup.any { it.reps == 2 || it.reps == 4 })
         planned.filter { it.kind != SetKind.WARMUP }.forEach { set ->
-            assertTrue((set.reps ?: 0) in 3..6, set.kind.name)
+            assertTrue((set.reps ?: 0) in 2..10, set.kind.name)
         }
         val calibrated = SetPlanner.strengthSets(
             exercise = bench,
@@ -185,7 +185,7 @@ class CatalogAndProfileTest {
         )
         assertEquals(8, calibrated.first { it.kind == SetKind.WARMUP }.reps)
         calibrated.filter { it.kind != SetKind.WARMUP }.forEach { set ->
-            assertTrue((set.reps ?: 0) in 3..6, set.kind.name)
+            assertTrue((set.reps ?: 0) in 6..8, set.kind.name)
         }
     }
 

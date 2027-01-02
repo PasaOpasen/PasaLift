@@ -15,6 +15,18 @@ object Labels {
 
     fun weekday(index: Int): String = weekdays.getOrElse(index) { "день" }
 
+    fun date(millis: Long?): String {
+        if (millis == null || millis <= 0L) return ""
+        val date = java.time.Instant.ofEpochMilli(millis).atZone(java.time.ZoneId.systemDefault()).toLocalDate()
+        return "${date.dayOfMonth}.${date.monthValue}.${date.year}"
+    }
+
+    fun weightError(raw: String): String? {
+        if (raw.isBlank() || com.pasa.lift.domain.WeightMath.isIncompleteKg(raw)) return null
+        val parsed = com.pasa.lift.domain.WeightMath.validateInputKg(raw)
+        return (parsed as? com.pasa.lift.domain.DomainResult.Err)?.message
+    }
+
     fun category(category: ExerciseCategory): String = com.pasa.lift.domain.CategoryRules.label(category)
 
     fun influence(influence: InfluenceLevel): String = com.pasa.lift.domain.CategoryRules.influenceLabel(influence)

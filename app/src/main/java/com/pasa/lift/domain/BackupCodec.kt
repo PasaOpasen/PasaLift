@@ -8,10 +8,11 @@ object BackupCodec {
     private const val HEADER_V5 = "PASALIFT_BACKUP_V5"
     private const val HEADER_V6 = "PASALIFT_BACKUP_V6"
     private const val HEADER_V7 = "PASALIFT_BACKUP_V7"
+    private const val HEADER_V8 = "PASALIFT_BACKUP_V8"
 
     fun encode(snapshot: AppSnapshot): String {
         val lines = mutableListOf<String>()
-        lines += HEADER_V7
+        lines += HEADER_V8
         lines += "days=${snapshot.profile.trainingDaysPerWeek}"
         lines += "programWeeks=${snapshot.profile.programWeeks}"
         lines += "body=${snapshot.profile.bodyWeightKg ?: ""}"
@@ -50,7 +51,7 @@ object BackupCodec {
             ).joinToString("|")
         }
         snapshot.diary.workouts.forEach { workout ->
-            lines += "workout=${workout.id}|${workout.weekIndex}|${workout.sessionIndex}|${workout.completed}|${workout.extraWork}|${escape(workout.note.orEmpty())}|${workout.programId.orEmpty()}"
+            lines += "workout=${workout.id}|${workout.weekIndex}|${workout.sessionIndex}|${workout.completed}|${workout.extraWork}|${escape(workout.note.orEmpty())}|${workout.programId.orEmpty()}|${workout.loggedAtMillis ?: ""}|${workout.blockIndex}"
             workout.exercises.forEach { logged ->
                 logged.sets.forEach { set ->
                     lines += listOf(
@@ -65,6 +66,7 @@ object BackupCodec {
                         set.durationSeconds ?: "",
                         set.reserveFelt ?: "",
                         set.completed,
+                        logged.planned,
                     ).joinToString("|")
                 }
             }
@@ -87,13 +89,14 @@ object BackupCodec {
             lines += "pexcluded=${named.excludedExerciseIds.joinToString(",")}"
             lines += "playout=${ProgramSchemes.layoutId(named.weekLayout)}"
             lines += "pschemes=${ProgramSchemes.encodeSchemes(named.loadSchemes)}"
+            lines += "pweekdays=${named.weekdays.joinToString(",")}"
             program.weeks.forEach { week ->
                 lines += "week=${week.weekInBlock}|${week.calibrationOnly}|${week.weekNumber}"
                 week.messages.forEach { message ->
                     lines += "weekmsg=${escape(message)}"
                 }
                 week.sessions.forEach { session ->
-                    lines += "session=${session.index}|${session.weekday}"
+                    lines += "session=${session.index}|${session.weekday}|${session.manuallyEdited}"
                     session.exercises.forEach { exercise ->
                         lines += listOf(
                             "pex",
@@ -168,7 +171,8 @@ object BackupCodec {
         val header = lines.first()
         require(
             header == HEADER_V1 || header == HEADER_V2 || header == HEADER_V3 ||
-                header == HEADER_V4 || header == HEADER_V5 || header == HEADER_V6 || header == HEADER_V7,
+                header == HEADER_V4 || header == HEADER_V5 || header == HEADER_V6 ||
+                header == HEADER_V7 || header == HEADER_V8,
         )
         val catalog = ExerciseCatalog()
         var days = 3
@@ -324,6 +328,8 @@ object BackupCodec {
                         exercises = emptyList(),
                         note = unescape(parts.getOrNull(5).orEmpty()).ifBlank { null },
                         programId = parts.getOrNull(6)?.ifBlank { null },
+                        loggedAtMillis = parts.getOrNull(7)?.ifBlank { null }?.toLongOrNull(),
+                        blockIndex = parts.getOrNull(8)?.toIntOrNull() ?: 1,
                     )
                     workoutExercises[parts[0]] = mutableListOf()
                 }
@@ -341,13 +347,14 @@ object BackupCodec {
                         reserveFelt = parts[9].ifBlank { null }?.toBoolean(),
                         completed = parts.getOrNull(10)?.ifBlank { null }?.toBoolean() ?: false,
                     )
+                    val planned = parts.getOrNull(11)?.ifBlank { null }?.toBoolean() ?: true
                     val list = workoutExercises.getValue(workoutId)
-                    val existing = list.indexOfFirst { it.exerciseId == exerciseId }
+                    val existing = list.indexOfFirst { it.exerciseId == exerciseId && it.planned == planned }
                     if (existing >= 0) {
                         val current = list[existing]
                         list[existing] = current.copy(sets = current.sets + set)
                     } else {
-                        list += LoggedExercise(exerciseId, listOf(set), planned = true)
+                        list += LoggedExercise(exerciseId, listOf(set), planned = planned)
                     }
                 }
                 line.startsWith("block=") -> blockIndex = line.removePrefix("block=").toInt()
@@ -387,6 +394,9 @@ object BackupCodec {
                 line.startsWith("pschemes=") -> {
                     currentNamed?.loadSchemes = ProgramSchemes.parseSchemes(line.removePrefix("pschemes="))
                 }
+                line.startsWith("pweekdays=") -> {
+                    currentNamed?.weekdays = line.removePrefix("pweekdays=").split(",").mapNotNull { it.toIntOrNull() }
+                }
                 line.startsWith("program=") -> {
                     storedProgram = true
                     val parts = splitFields(line.removePrefix("program="))
@@ -409,7 +419,11 @@ object BackupCodec {
                 line.startsWith("session=") -> {
                     flushSession()
                     val parts = splitFields(line.removePrefix("session="))
-                    currentSession = SessionBuilder(parts[0].toInt(), parts[1].toInt())
+                    currentSession = SessionBuilder(
+                        parts[0].toInt(),
+                        parts[1].toInt(),
+                        parts.getOrNull(2)?.toBoolean() ?: false,
+                    )
                 }
                 line.startsWith("pex|") -> {
                     flushExercise()
@@ -650,6 +664,7 @@ object BackupCodec {
         var excludedExerciseIds: Set<String> = emptySet(),
         var weekLayout: WeekLayout = WeekLayout.DEFAULT,
         var loadSchemes: Set<LoadScheme> = emptySet(),
+        var weekdays: List<Int> = emptyList(),
         val weeks: MutableList<TrainingWeek> = mutableListOf(),
     ) {
         fun build() = TrainingProgram(
@@ -665,6 +680,7 @@ object BackupCodec {
             excludedExerciseIds = excludedExerciseIds,
             weekLayout = weekLayout,
             loadSchemes = loadSchemes,
+            weekdays = weekdays.ifEmpty { weeks.firstOrNull()?.sessions?.map { it.weekday }.orEmpty() },
         )
     }
 
@@ -682,9 +698,10 @@ object BackupCodec {
     private class SessionBuilder(
         val index: Int,
         val weekday: Int,
+        val manuallyEdited: Boolean = false,
         val exercises: MutableList<PlannedExercise> = mutableListOf(),
     ) {
-        fun build() = TrainingSession(index, weekday, exercises.toList())
+        fun build() = TrainingSession(index, weekday, exercises.toList(), manuallyEdited)
     }
 
     private class ExerciseBuilder(

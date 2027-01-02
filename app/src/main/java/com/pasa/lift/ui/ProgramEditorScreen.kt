@@ -35,22 +35,34 @@ import com.pasa.lift.domain.ProgramEditorRules
 import com.pasa.lift.domain.ProgramRules
 import com.pasa.lift.domain.ProgramSchemes
 import com.pasa.lift.domain.UserProfile
+import com.pasa.lift.domain.TrainingProgram
 import com.pasa.lift.domain.WeekLayout
+import com.pasa.lift.domain.WeekTemplates
 
-class ProgramEditorDraft(profile: UserProfile) {
-    var name by mutableStateOf("")
-    var days by mutableIntStateOf(profile.trainingDaysPerWeek.coerceIn(2, 6))
+class ProgramEditorDraft(
+    profile: UserProfile,
+    program: TrainingProgram? = null,
+) {
+    val editingId: String? = program?.id
+    var name by mutableStateOf(program?.name.orEmpty())
+    var days by mutableIntStateOf((program?.trainingDaysPerWeek ?: profile.trainingDaysPerWeek).coerceIn(2, 6))
     var weeks by mutableIntStateOf(
-        if (ProgramRules.isAllowedWeeks(profile.programWeeks)) {
-            profile.programWeeks
-        } else {
-            ProgramRules.DEFAULT_WEEKS
+        when {
+            program != null && ProgramRules.isAllowedWeeks(program.programWeeks) -> program.programWeeks
+            ProgramRules.isAllowedWeeks(profile.programWeeks) -> profile.programWeeks
+            else -> ProgramRules.DEFAULT_WEEKS
         },
     )
-    var priorities by mutableStateOf(profile.priorityExerciseIds)
-    var excluded by mutableStateOf(emptySet<String>())
-    var weekLayout by mutableStateOf(WeekLayout.DEFAULT)
-    var loadSchemes by mutableStateOf(emptySet<LoadScheme>())
+    var priorities by mutableStateOf(program?.priorityExerciseIds ?: profile.priorityExerciseIds)
+    var excluded by mutableStateOf(program?.excludedExerciseIds ?: emptySet())
+    var weekLayout by mutableStateOf(program?.weekLayout ?: WeekLayout.DEFAULT)
+    var loadSchemes by mutableStateOf(program?.loadSchemes ?: emptySet())
+    var weekdays by mutableStateOf(
+        WeekTemplates.sanitizeWeekdays(
+            (program?.trainingDaysPerWeek ?: profile.trainingDaysPerWeek).coerceIn(2, 6),
+            program?.weekdays.orEmpty(),
+        ),
+    )
 }
 
 @Composable
@@ -70,6 +82,8 @@ fun ProgramEditorScreen(
     var excluded by draft::excluded
     var weekLayout by draft::weekLayout
     var loadSchemes by draft::loadSchemes
+    var weekdays by draft::weekdays
+    val editing = draft.editingId != null
     val draftProfile = profile.copy(priorityExerciseIds = priorities)
     val schemeContext = ProgramSchemes.context(
         catalog = viewModel.currentEngine().catalog,
@@ -87,6 +101,9 @@ fun ProgramEditorScreen(
         val schemes = ProgramSchemes.sanitizeSchemes(loadSchemes, schemeContext.copy(layout = layout))
         if (layout != weekLayout) weekLayout = layout
         if (schemes != loadSchemes) loadSchemes = schemes
+        if (weekdays.size != days) {
+            weekdays = WeekTemplates.weekdays(days)
+        }
     }
 
     LazyColumn(
@@ -124,8 +141,37 @@ fun ProgramEditorScreen(
                     (2..6).forEach { value ->
                         ScrollChip(
                             selected = days == value,
-                            onClick = { days = value },
+                            onClick = {
+                                days = value
+                                weekdays = WeekTemplates.weekdays(value)
+                            },
                             label = "$value",
+                        )
+                    }
+                }
+            }
+        }
+        item(key = "weekdays") {
+            EditorSection(
+                title = "Дни недели",
+                subtitle = "Выберите ровно $days дня. По умолчанию стоят обычные дни шаблона.",
+            ) {
+                ScrollRow {
+                    Labels.weekdays.forEachIndexed { weekday, label ->
+                        val selected = weekday in weekdays
+                        ScrollChip(
+                            selected = selected,
+                            onClick = {
+                                weekdays = if (selected) {
+                                    weekdays - weekday
+                                } else if (weekdays.size < days) {
+                                    (weekdays + weekday).sorted()
+                                } else {
+                                    viewModel.showMessage("Можно выбрать ровно $days дня недели.")
+                                    weekdays
+                                }
+                            },
+                            label = label,
                         )
                     }
                 }
@@ -137,15 +183,30 @@ fun ProgramEditorScreen(
                     title = "Раскладка недели",
                     subtitle = "Показаны только варианты, которые подходят к дням и упражнениям.",
                 ) {
-                    ScrollRow {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         availableLayouts.forEach { layout ->
-                            ScrollChip(
-                                selected = weekLayout == layout,
-                                onClick = { weekLayout = layout },
-                                label = ProgramSchemes.layoutLabel(layout),
-                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                ScrollChip(
+                                    selected = weekLayout == layout,
+                                    onClick = { weekLayout = layout },
+                                    label = ProgramSchemes.layoutLabel(layout),
+                                )
+                                Text(
+                                    ProgramSchemes.layoutDescription(layout, days),
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            }
                         }
                     }
+                }
+            }
+        } else {
+            item(key = "layout-default") {
+                EditorSection(title = "Раскладка недели") {
+                    Text(
+                        ProgramSchemes.layoutDescription(WeekLayout.DEFAULT, days),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
                 }
             }
         }
@@ -263,18 +324,33 @@ fun ProgramEditorScreen(
                 }
             }
         }
+        if (editing) {
+            item(key = "edit-note") {
+                Text(
+                    "Уже выполненные дни останутся как в дневнике. Пересоберутся только ещё не сделанные дни.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+        }
         item(key = "create") {
             Button(
                 onClick = {
-                    val before = viewModel.state.snapshot.programs.map { it.id }.toSet()
-                    viewModel.generateProgram(name, days, weeks, priorities, excluded, weekLayout, loadSchemes)
-                    if (viewModel.state.snapshot.programs.any { it.id !in before }) {
+                    if (weekdays.size != days) {
+                        viewModel.showMessage("Выберите ровно $days дня недели.")
+                        return@Button
+                    }
+                    if (editing) {
+                        val id = draft.editingId ?: return@Button
+                        if (viewModel.updateProgram(id, name, days, weeks, priorities, excluded, weekLayout, loadSchemes, weekdays)) {
+                            onCreated()
+                        }
+                    } else if (viewModel.generateProgram(name, days, weeks, priorities, excluded, weekLayout, loadSchemes, weekdays)) {
                         onCreated()
                     }
                 },
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Text("Создать программу", maxLines = 1, softWrap = false)
+                Text(if (editing) "Сохранить программу" else "Создать программу", maxLines = 1, softWrap = false)
             }
         }
     }

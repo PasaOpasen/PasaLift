@@ -152,12 +152,13 @@ class PasaLiftViewModel(
             return
         }
         val estimates = engine.profile.estimates.toMutableMap()
-        estimates[exerciseId] = LiftEstimate(
+        estimates[exerciseId] = ProfileRules.updatedRecordEstimate(
+            current = estimates[exerciseId],
             exerciseId = exerciseId,
-            predictedMaxKg = estimate,
-            recordWeightKg = rounded,
-            recordReps = reps,
-            recordRpe = rpe,
+            recordMaxKg = estimate,
+            weightKg = rounded,
+            reps = reps,
+            rpe = rpe,
         )
         updateProfile(engine.profile.copy(estimates = estimates), silent = true)
     }
@@ -170,12 +171,59 @@ class PasaLiftViewModel(
         excludedExerciseIds: Set<String>,
         weekLayout: com.pasa.lift.domain.WeekLayout = com.pasa.lift.domain.WeekLayout.DEFAULT,
         loadSchemes: Set<com.pasa.lift.domain.LoadScheme> = emptySet(),
-    ) {
-        when (val result = engine.generateProgram(name, days, weeks, priorityIds, excludedExerciseIds, weekLayout, loadSchemes)) {
+        weekdays: List<Int> = emptyList(),
+    ): Boolean {
+        return when (val result = engine.generateProgram(name, days, weeks, priorityIds, excludedExerciseIds, weekLayout, loadSchemes, weekdays)) {
             is DomainResult.Ok -> {
                 persistAndPublish(result.messages.firstOrNull() ?: "Программа «${result.value.name}» собрана.")
+                true
             }
-            is DomainResult.Err -> state = state.copy(message = result.message)
+            is DomainResult.Err -> {
+                state = state.copy(message = result.message)
+                false
+            }
+        }
+    }
+
+    fun updateProgram(
+        id: String,
+        name: String,
+        days: Int,
+        weeks: Int,
+        priorityIds: List<String>,
+        excludedExerciseIds: Set<String>,
+        weekLayout: com.pasa.lift.domain.WeekLayout,
+        loadSchemes: Set<com.pasa.lift.domain.LoadScheme>,
+        weekdays: List<Int>,
+    ): Boolean {
+        val before = engine.snapshot()
+        return when (
+            val result = engine.updateProgram(id, name, days, weeks, priorityIds, excludedExerciseIds, weekLayout, loadSchemes, weekdays)
+        ) {
+            is DomainResult.Ok -> {
+                undoHistory.push(before)
+                persistAndPublish(result.messages.firstOrNull() ?: "Программа сохранена. Выполненные дни не изменены.")
+                true
+            }
+            is DomainResult.Err -> {
+                state = state.copy(message = result.message)
+                false
+            }
+        }
+    }
+
+    fun copyProgram(id: String, name: String): Boolean {
+        val before = engine.snapshot()
+        return when (val result = engine.copyProgram(id, name)) {
+            is DomainResult.Ok -> {
+                undoHistory.push(before)
+                persistAndPublish("Программа «${result.value.name}» скопирована.")
+                true
+            }
+            is DomainResult.Err -> {
+                state = state.copy(message = result.message)
+                false
+            }
         }
     }
 
@@ -239,8 +287,7 @@ class PasaLiftViewModel(
         }
     }
 
-    fun addCustom(name: String, pattern: MovementPattern, mode: TrainingMode) {
-        val accounting = if (pattern == MovementPattern.CORE) WeightAccounting.SIMPLE else WeightAccounting.EXTERNAL
+    fun addCustom(name: String, pattern: MovementPattern, mode: TrainingMode, accounting: WeightAccounting) {
         when (
             val result = engine.catalog.addCustom(
                 name = name,
@@ -339,6 +386,59 @@ class PasaLiftViewModel(
         }
     }
 
+    fun addExercise(weekIndex: Int, sessionIndex: Int, exerciseId: String) {
+        val before = engine.snapshot()
+        when (val result = engine.addExercise(weekIndex, sessionIndex, exerciseId)) {
+            is DomainResult.Ok -> {
+                undoHistory.push(before)
+                persistAndPublish("Упражнение добавлено.")
+            }
+            is DomainResult.Err -> state = state.copy(message = result.message)
+        }
+    }
+
+    fun addPlannedSet(weekIndex: Int, sessionIndex: Int, exerciseIndex: Int) {
+        val before = engine.snapshot()
+        when (val result = engine.addPlannedSet(weekIndex, sessionIndex, exerciseIndex)) {
+            is DomainResult.Ok -> {
+                undoHistory.push(before)
+                persistAndPublish("Подход добавлен.")
+            }
+            is DomainResult.Err -> state = state.copy(message = result.message)
+        }
+    }
+
+    fun updatePlannedSet(
+        weekIndex: Int,
+        sessionIndex: Int,
+        exerciseIndex: Int,
+        setIndex: Int,
+        reps: Int?,
+        targetRpe: Double?,
+        weightKg: Double?,
+        addedWeightKg: Double?,
+    ) {
+        when (val result = engine.updatePlannedSet(weekIndex, sessionIndex, exerciseIndex, setIndex, reps, targetRpe, weightKg, addedWeightKg)) {
+            is DomainResult.Ok -> persistAndPublish(null)
+            is DomainResult.Err -> state = state.copy(message = result.message)
+        }
+    }
+
+    fun previewWorkout(logged: List<LoggedExercise>): List<String> {
+        return engine.previewWorkout(logged)
+    }
+
+    fun correctWorkout(id: String, exercises: List<LoggedExercise>, note: String?) {
+        val before = engine.snapshot()
+        when (val result = engine.correctWorkout(id, exercises, note)) {
+            is DomainResult.Ok -> {
+                undoHistory.push(before)
+                persistAndPublish("Запись исправлена, максимумы пересчитаны.")
+            }
+            is DomainResult.Err -> state = state.copy(message = result.message)
+        }
+    }
+
     fun shiftDay(weekIndex: Int, sessionIndex: Int, weekday: Int) {
         val before = engine.snapshot()
         when (val result = engine.shiftDay(weekIndex, sessionIndex, weekday)) {
@@ -404,6 +504,24 @@ class PasaLiftViewModel(
             ),
         )
         persistAndPublish(recovered.messages.firstOrNull() ?: "Тренировка записана.")
+    }
+
+    fun startNextBlock() {
+        val before = engine.snapshot()
+        when (val result = engine.startNextBlock()) {
+            is DomainResult.Ok -> {
+                undoHistory.push(before)
+                persistAndPublish("Собран следующий блок. Выполненные дни прошлого блока остаются в истории.")
+            }
+            is DomainResult.Err -> state = state.copy(message = result.message)
+        }
+    }
+
+    fun clearManualSubstitution(fromId: String) {
+        val before = engine.snapshot()
+        engine.clearManualSubstitution(fromId)
+        undoHistory.push(before)
+        persistAndPublish("Замена снята.")
     }
 
     fun missWorkout() {

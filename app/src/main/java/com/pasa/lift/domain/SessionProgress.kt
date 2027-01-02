@@ -6,11 +6,13 @@ object SessionProgress {
         programId: String?,
         weekIndex: Int,
         sessionIndex: Int,
+        blockIndex: Int = 1,
     ): Boolean {
         return diary.workouts.any { workout ->
             workout.completed &&
                 workout.weekIndex == weekIndex &&
                 workout.sessionIndex == sessionIndex &&
+                workout.blockIndex == blockIndex &&
                 sameProgram(workout.programId, programId)
         }
     }
@@ -23,7 +25,14 @@ object SessionProgress {
         val week = program.block.weeks.getOrNull(weekIndex) ?: return false
         if (week.sessions.isEmpty()) return false
         return week.sessions.indices.all { sessionIndex ->
-            isCompleted(diary, program.id, weekIndex, sessionIndex)
+            isCompleted(diary, program.id, weekIndex, sessionIndex, program.block.blockIndex)
+        }
+    }
+
+    fun isProgramCompleted(program: TrainingProgram, diary: Diary): Boolean {
+        if (program.block.weeks.isEmpty()) return false
+        return program.block.weeks.indices.all { weekIndex ->
+            isWeekCompleted(program, diary, weekIndex)
         }
     }
 
@@ -38,11 +47,11 @@ object SessionProgress {
         if (sessionIndex !in weeks[weekIndex].sessions.indices) return false
         for (week in 0 until weekIndex) {
             weeks[week].sessions.indices.forEach { session ->
-                if (!isCompleted(diary, program.id, week, session)) return false
+                if (!isCompleted(diary, program.id, week, session, program.block.blockIndex)) return false
             }
         }
         for (session in 0 until sessionIndex) {
-            if (!isCompleted(diary, program.id, weekIndex, session)) return false
+            if (!isCompleted(diary, program.id, weekIndex, session, program.block.blockIndex)) return false
         }
         return true
     }

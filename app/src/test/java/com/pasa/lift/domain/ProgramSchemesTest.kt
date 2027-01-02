@@ -281,7 +281,7 @@ class ProgramSchemesTest {
             .lineSequence()
             .filterNot { it.startsWith("playout=") || it.startsWith("pschemes=") }
             .joinToString("\n")
-            .replace("PASALIFT_BACKUP_V7", "PASALIFT_BACKUP_V6")
+            .replace("PASALIFT_BACKUP_V8", "PASALIFT_BACKUP_V6")
         val restored = BackupCodec.decode(encoded, engine.snapshot())
         assertIs<DomainResult.Ok<AppSnapshot>>(restored)
         assertEquals(WeekLayout.DEFAULT, restored.value.programs.single().weekLayout)

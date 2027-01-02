@@ -69,6 +69,7 @@ fun PasaLiftApp(viewModel: PasaLiftViewModel) {
     val title = when {
         infoOpen -> "Информация"
         editorOpen && editorCatalogOpen -> "Каталог"
+        editorOpen && editorDraft?.editingId != null -> "Программа"
         editorOpen -> "Новая программа"
         tab == 0 -> "Профиль"
         tab == 1 -> "Каталог"
@@ -177,6 +178,14 @@ fun PasaLiftApp(viewModel: PasaLiftViewModel) {
                 onCreateProgram = {
                     tab = 2
                     editorDraft = ProgramEditorDraft(viewModel.state.snapshot.profile)
+                    editorCatalogOpen = false
+                    editorCatalogExerciseId = null
+                    editorOpen = true
+                },
+                onEditProgram = {
+                    val program = viewModel.state.snapshot.activeProgram ?: return@ProgramScreen
+                    tab = 2
+                    editorDraft = ProgramEditorDraft(viewModel.state.snapshot.profile, program)
                     editorCatalogOpen = false
                     editorCatalogExerciseId = null
                     editorOpen = true

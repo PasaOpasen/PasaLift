@@ -168,6 +168,7 @@ data class TrainingSession(
     val index: Int,
     val weekday: Int,
     val exercises: List<PlannedExercise>,
+    val manuallyEdited: Boolean = false,
 )
 
 data class TrainingWeek(
@@ -218,6 +219,8 @@ data class WorkoutLog(
     val note: String? = null,
     val extraWork: Boolean = false,
     val programId: String? = null,
+    val loggedAtMillis: Long? = null,
+    val blockIndex: Int = 1,
 )
 
 data class LiftEstimate(
@@ -249,6 +252,7 @@ data class UserProfile(
     val programRepRanges: Map<String, ProgramRepRange> = emptyMap(),
     val weekLayout: WeekLayout = WeekLayout.DEFAULT,
     val loadSchemes: Set<LoadScheme> = emptySet(),
+    val weekdays: List<Int> = emptyList(),
 )
 
 data class Diary(
@@ -268,6 +272,7 @@ data class TrainingProgram(
     val excludedExerciseIds: Set<String> = emptySet(),
     val weekLayout: WeekLayout = WeekLayout.DEFAULT,
     val loadSchemes: Set<LoadScheme> = emptySet(),
+    val weekdays: List<Int> = emptyList(),
 )
 
 data class WorkoutDraft(
@@ -501,6 +506,7 @@ object ProgramEditorRules {
         excludedExerciseIds: Set<String>,
         weekLayout: WeekLayout = profile.weekLayout,
         loadSchemes: Set<LoadScheme> = profile.loadSchemes,
+        weekdays: List<Int> = profile.weekdays,
     ): UserProfile {
         val blocked = unavailableExerciseIds(catalog, profile)
         val context = ProgramSchemes.context(
@@ -521,6 +527,7 @@ object ProgramEditorRules {
             disabledExerciseIds = profile.disabledExerciseIds + excludedExerciseIds + blocked,
             weekLayout = layout,
             loadSchemes = schemes,
+            weekdays = WeekTemplates.sanitizeWeekdays(days, weekdays),
         )
     }
 
@@ -538,6 +545,7 @@ object ProgramEditorRules {
             excludedExerciseIds = program.excludedExerciseIds,
             weekLayout = program.weekLayout,
             loadSchemes = program.loadSchemes,
+            weekdays = program.weekdays,
         )
     }
 

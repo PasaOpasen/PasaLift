@@ -260,6 +260,7 @@ fun WeightInputField(
 fun CompactWeightInputField(
     value: String,
     enabled: Boolean = true,
+    placeholder: String = "кг",
     onValue: (String) -> Unit,
 ) {
     val invalid = value.isNotBlank() &&
@@ -282,7 +283,7 @@ fun CompactWeightInputField(
         decorationBox = { inner ->
             Box(contentAlignment = Alignment.CenterStart) {
                 if (value.isEmpty()) {
-                    Text("кг", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(placeholder, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 inner()
             }

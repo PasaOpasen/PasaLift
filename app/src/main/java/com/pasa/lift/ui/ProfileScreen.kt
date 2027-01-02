@@ -28,6 +28,7 @@ fun ProfileScreen(viewModel: PasaLiftViewModel, modifier: Modifier = Modifier) {
     val profile = state.snapshot.profile
     val context = LocalContext.current
     var body by remember(profile.bodyWeightKg) { mutableStateOf(profile.bodyWeightKg?.let(Labels::formatKg).orEmpty()) }
+    var pendingRestore by remember { mutableStateOf<String?>(null) }
     val createBackup = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri: Uri? ->
         if (uri != null) {
             context.contentResolver.openOutputStream(uri)?.use { stream ->
@@ -38,7 +39,7 @@ fun ProfileScreen(viewModel: PasaLiftViewModel, modifier: Modifier = Modifier) {
     val openBackup = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null) {
             val text = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }.orEmpty()
-            viewModel.importBackup(text)
+            pendingRestore = text
         }
     }
 
@@ -62,6 +63,12 @@ fun ProfileScreen(viewModel: PasaLiftViewModel, modifier: Modifier = Modifier) {
                 viewModel.setBodyWeight(body)
             },
         )
+        if (body.isNotBlank() && !com.pasa.lift.domain.WeightMath.isIncompleteKg(body)) {
+            val parsed = com.pasa.lift.domain.WeightMath.parseKg(body)
+            if (parsed == null || parsed < 0.0) {
+                Text("Вес должен быть числом не меньше 0.", style = MaterialTheme.typography.bodySmall)
+            }
+        }
         Text("Длина, дни недели и упражнения для развития силы задаются при создании программы.")
         Button(onClick = { createBackup.launch("PasaLift-backup.txt") }, modifier = Modifier.fillMaxWidth()) {
             Text("Сохранить резервную копию", maxLines = 1, softWrap = false)
@@ -69,5 +76,21 @@ fun ProfileScreen(viewModel: PasaLiftViewModel, modifier: Modifier = Modifier) {
         Button(onClick = { openBackup.launch(arrayOf("text/*", "*/*")) }, modifier = Modifier.fillMaxWidth()) {
             Text("Восстановить из копии", maxLines = 1, softWrap = false)
         }
+    }
+    pendingRestore?.let { text ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { pendingRestore = null },
+            title = { Text("Восстановить из копии?") },
+            text = { Text("Текущие профиль, каталог, программы и дневник будут заменены. Сломанный файл ничего не изменит.") },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = {
+                    viewModel.importBackup(text)
+                    pendingRestore = null
+                }) { Text("Восстановить") }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { pendingRestore = null }) { Text("Отмена") }
+            },
+        )
     }
 }

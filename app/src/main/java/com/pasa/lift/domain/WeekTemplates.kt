@@ -17,6 +17,19 @@ object WeekTemplates {
         else -> error("Число дней должно быть от 2 до 6")
     }
 
+    fun sanitizeWeekdays(days: Int, selected: List<Int>): List<Int> {
+        val unique = selected.filter { it in 0..6 }.distinct().sorted()
+        return if (unique.size == days) unique else weekdays(days)
+    }
+
+    fun validateWeekdays(days: Int, selected: List<Int>): DomainResult<List<Int>> {
+        val unique = selected.filter { it in 0..6 }.distinct().sorted()
+        if (unique.size != days) {
+            return DomainResult.Err("Выберите ровно $days дня недели.")
+        }
+        return DomainResult.Ok(unique)
+    }
+
     fun hoursBetween(fromWeekday: Int, toWeekday: Int): Int = (toWeekday - fromWeekday) * 24
 
     fun slotsFor(days: Int, layout: WeekLayout = WeekLayout.DEFAULT): List<List<SessionSlot>> {

@@ -66,6 +66,9 @@ class PasaLiftEngine(
                 },
                 programWeeks = ProgramEditorRules.storedWeeks(program, profile.programWeeks),
                 priorityExerciseIds = program.priorityExerciseIds.ifEmpty { profile.priorityExerciseIds },
+                weekdays = program.weekdays.ifEmpty {
+                    program.block.weeks.firstOrNull()?.sessions?.map { it.weekday }.orEmpty()
+                },
             )
         }
         activeProgramId = snapshot.activeProgramId ?: programs.firstOrNull()?.id
@@ -87,6 +90,7 @@ class PasaLiftEngine(
         excludedExerciseIds: Set<String> = emptySet(),
         weekLayout: WeekLayout = WeekLayout.DEFAULT,
         loadSchemes: Set<LoadScheme> = emptySet(),
+        weekdays: List<Int> = emptyList(),
     ): DomainResult<TrainingProgram> {
         val validated = ProgramNames.validate(name, programs)
         if (validated is DomainResult.Err) return validated
@@ -95,6 +99,14 @@ class PasaLiftEngine(
         if (daysCheck is DomainResult.Err) return daysCheck
         val weeksCheck = ProfileRules.validateProgramWeeks(weeks)
         if (weeksCheck is DomainResult.Err) return weeksCheck
+        val resolvedWeekdays = if (weekdays.isEmpty()) {
+            WeekTemplates.weekdays(days)
+        } else {
+            when (val checked = WeekTemplates.validateWeekdays(days, weekdays)) {
+                is DomainResult.Err -> return checked
+                is DomainResult.Ok -> checked.value
+            }
+        }
         if (priorityIds.any { it in excludedExerciseIds }) {
             return DomainResult.Err("Выключенное в программе упражнение нельзя сделать приоритетом.")
         }
@@ -113,6 +125,7 @@ class PasaLiftEngine(
             excludedExerciseIds = excludedExerciseIds,
             weekLayout = weekLayout,
             loadSchemes = loadSchemes,
+            weekdays = resolvedWeekdays,
         )
         return when (val result = WeekAssembler.assembleBlock(catalog, generation)) {
             is DomainResult.Ok -> {
@@ -126,6 +139,7 @@ class PasaLiftEngine(
                     excludedExerciseIds = excludedExerciseIds,
                     weekLayout = generation.weekLayout,
                     loadSchemes = generation.loadSchemes,
+                    weekdays = generation.weekdays,
                 )
                 programs = programs + created
                 activeProgramId = created.id
@@ -133,6 +147,7 @@ class PasaLiftEngine(
                     trainingDaysPerWeek = days,
                     programWeeks = weeks,
                     priorityExerciseIds = priorityIds,
+                    weekdays = generation.weekdays,
                 )
                 DomainResult.Ok(created, result.messages)
             }
@@ -166,6 +181,104 @@ class PasaLiftEngine(
         return DomainResult.Ok(renamed)
     }
 
+    fun updateProgram(
+        id: String,
+        name: String,
+        days: Int,
+        weeks: Int,
+        priorityIds: List<String>,
+        excludedExerciseIds: Set<String>,
+        weekLayout: WeekLayout,
+        loadSchemes: Set<LoadScheme>,
+        weekdays: List<Int>,
+    ): DomainResult<TrainingProgram> {
+        val current = programs.firstOrNull { it.id == id } ?: return DomainResult.Err("Программа не найдена.")
+        val validated = ProgramNames.validate(name, programs, ignoreId = id)
+        if (validated is DomainResult.Err) return validated
+        val daysCheck = ProfileRules.validateDays(days)
+        if (daysCheck is DomainResult.Err) return daysCheck
+        val weeksCheck = ProfileRules.validateProgramWeeks(weeks)
+        if (weeksCheck is DomainResult.Err) return weeksCheck
+        val resolvedWeekdays = when (val checked = WeekTemplates.validateWeekdays(days, weekdays.ifEmpty { WeekTemplates.weekdays(days) })) {
+            is DomainResult.Err -> return checked
+            is DomainResult.Ok -> checked.value
+        }
+        if (priorityIds.any { it in excludedExerciseIds }) {
+            return DomainResult.Err("Выключенное в программе упражнение нельзя сделать приоритетом.")
+        }
+        if (priorityIds.isNotEmpty()) {
+            when (val priorities = ProfileRules.setPriorities(catalog, profile, priorityIds)) {
+                is DomainResult.Err -> return priorities
+                is DomainResult.Ok -> Unit
+            }
+        }
+        val generation = ProgramEditorRules.generationProfile(
+            catalog = catalog,
+            profile = profile,
+            days = days,
+            weeks = weeks,
+            priorityIds = priorityIds,
+            excludedExerciseIds = excludedExerciseIds,
+            weekLayout = weekLayout,
+            loadSchemes = loadSchemes,
+            weekdays = resolvedWeekdays,
+        )
+        val assembled = when (val result = WeekAssembler.assembleBlock(catalog, generation, current.block.blockIndex)) {
+            is DomainResult.Err -> return result
+            is DomainResult.Ok -> result
+        }
+        val merged = when (val result = ProgramRebuild.mergeKeepingCompleted(current, assembled.value, diary, generation.weekdays)) {
+            is DomainResult.Err -> return result
+            is DomainResult.Ok -> result.value
+        }
+        var weekIndex = current.currentWeekIndex.coerceAtMost((merged.weeks.size - 1).coerceAtLeast(0))
+        var sessionIndex = current.currentSessionIndex
+        val week = merged.weeks.getOrNull(weekIndex)
+        if (week != null && sessionIndex >= week.sessions.size) {
+            sessionIndex = week.sessions.indexOfFirst { session ->
+                !SessionProgress.isCompleted(diary, current.id, weekIndex, session.index, current.block.blockIndex)
+            }.takeIf { it >= 0 } ?: 0
+            if (week.sessions.indices.all { SessionProgress.isCompleted(diary, current.id, weekIndex, it, current.block.blockIndex) } &&
+                weekIndex + 1 < merged.weeks.size
+            ) {
+                weekIndex += 1
+                sessionIndex = 0
+            }
+        }
+        val updated = current.copy(
+            name = (validated as DomainResult.Ok).value,
+            block = merged,
+            currentWeekIndex = weekIndex,
+            currentSessionIndex = sessionIndex.coerceIn(0, (merged.weeks.getOrNull(weekIndex)?.sessions?.lastIndex ?: 0).coerceAtLeast(0)),
+            trainingDaysPerWeek = days,
+            programWeeks = weeks,
+            priorityExerciseIds = priorityIds,
+            excludedExerciseIds = excludedExerciseIds,
+            weekLayout = generation.weekLayout,
+            loadSchemes = generation.loadSchemes,
+            weekdays = generation.weekdays,
+        )
+        programs = programs.map { if (it.id == id) updated else it }
+        workoutDrafts = workoutDrafts.filterNot { it.programId == id }
+        return DomainResult.Ok(updated, assembled.messages)
+    }
+
+    fun copyProgram(id: String, name: String): DomainResult<TrainingProgram> {
+        val current = programs.firstOrNull { it.id == id } ?: return DomainResult.Err("Программа не найдена.")
+        return generateProgram(
+            name = name,
+            days = current.trainingDaysPerWeek,
+            weeks = ProgramEditorRules.storedWeeks(current),
+            priorityIds = current.priorityExerciseIds,
+            excludedExerciseIds = current.excludedExerciseIds,
+            weekLayout = current.weekLayout,
+            loadSchemes = current.loadSchemes,
+            weekdays = current.weekdays.ifEmpty {
+                current.block.weeks.firstOrNull()?.sessions?.map { it.weekday }.orEmpty()
+            },
+        )
+    }
+
     fun workoutDraft(programId: String? = activeProgramId): WorkoutDraft? {
         val id = programId ?: return null
         return workoutDrafts.firstOrNull { it.programId == id }
@@ -194,6 +307,7 @@ class PasaLiftEngine(
         exerciseIndex: Int,
         replacementId: String,
     ): DomainResult<TrainingWeek> {
+        unfinishedDay(weekIndex, sessionIndex)?.let { return it }
         val week = week(weekIndex) ?: return DomainResult.Err("Неделя не найдена.")
         val replacement = catalog.withProfile(profile).firstOrNull { it.id == replacementId }
             ?: return DomainResult.Err("Упражнение не найдено.")
@@ -219,6 +333,7 @@ class PasaLiftEngine(
     }
 
     fun removeSet(weekIndex: Int, sessionIndex: Int, exerciseIndex: Int, setIndex: Int): DomainResult<TrainingWeek> {
+        unfinishedDay(weekIndex, sessionIndex)?.let { return it }
         val week = week(weekIndex) ?: return DomainResult.Err("Неделя не найдена.")
         return when (val result = WeekAssembler.removeSet(week, sessionIndex, exerciseIndex, setIndex, catalog)) {
             is DomainResult.Ok -> {
@@ -230,6 +345,7 @@ class PasaLiftEngine(
     }
 
     fun moveExercise(weekIndex: Int, sessionIndex: Int, exerciseIndex: Int, direction: Int): DomainResult<TrainingWeek> {
+        unfinishedDay(weekIndex, sessionIndex)?.let { return it }
         val week = week(weekIndex) ?: return DomainResult.Err("Неделя не найдена.")
         return when (val result = WeekAssembler.moveExercise(week, sessionIndex, exerciseIndex, direction, catalog)) {
             is DomainResult.Ok -> {
@@ -240,7 +356,80 @@ class PasaLiftEngine(
         }
     }
 
+    fun addExercise(weekIndex: Int, sessionIndex: Int, exerciseId: String): DomainResult<TrainingWeek> {
+        unfinishedDay(weekIndex, sessionIndex)?.let { return it }
+        val week = week(weekIndex) ?: return DomainResult.Err("Неделя не найдена.")
+        val exercise = catalog.withProfile(profile).firstOrNull { it.id == exerciseId }
+            ?: return DomainResult.Err("Упражнение не найдено.")
+        return when (val result = WeekAssembler.addExercise(week, sessionIndex, exercise, catalog, generationProfile())) {
+            is DomainResult.Ok -> {
+                replaceWeek(weekIndex, result.value)
+                result
+            }
+            is DomainResult.Err -> result
+        }
+    }
+
+    fun addPlannedSet(weekIndex: Int, sessionIndex: Int, exerciseIndex: Int): DomainResult<TrainingWeek> {
+        unfinishedDay(weekIndex, sessionIndex)?.let { return it }
+        val week = week(weekIndex) ?: return DomainResult.Err("Неделя не найдена.")
+        return when (val result = WeekAssembler.addPlannedSet(week, sessionIndex, exerciseIndex, catalog)) {
+            is DomainResult.Ok -> {
+                replaceWeek(weekIndex, result.value)
+                result
+            }
+            is DomainResult.Err -> result
+        }
+    }
+
+    fun updatePlannedSet(
+        weekIndex: Int,
+        sessionIndex: Int,
+        exerciseIndex: Int,
+        setIndex: Int,
+        reps: Int?,
+        targetRpe: Double?,
+        weightKg: Double?,
+        addedWeightKg: Double?,
+    ): DomainResult<TrainingWeek> {
+        unfinishedDay(weekIndex, sessionIndex)?.let { return it }
+        val week = week(weekIndex) ?: return DomainResult.Err("Неделя не найдена.")
+        return when (
+            val result = WeekAssembler.updatePlannedSet(
+                week, sessionIndex, exerciseIndex, setIndex, reps, targetRpe, weightKg, addedWeightKg, catalog,
+            )
+        ) {
+            is DomainResult.Ok -> {
+                replaceWeek(weekIndex, result.value)
+                result
+            }
+            is DomainResult.Err -> result
+        }
+    }
+
+    fun correctWorkout(id: String, exercises: List<LoggedExercise>, note: String?): DomainResult<WorkoutLog> {
+        val index = diary.workouts.indexOfFirst { it.id == id }
+        if (index < 0) return DomainResult.Err("Запись не найдена.")
+        val current = diary.workouts[index]
+        if (!current.completed) return DomainResult.Err("Пропущенную тренировку так не правят.")
+        val updated = current.copy(exercises = exercises, note = note)
+        val workouts = diary.workouts.toMutableList()
+        workouts[index] = updated
+        diary = diary.copy(workouts = workouts)
+        profile = DiaryRecovery.replayEstimates(catalog, profile, diary).copy(
+            trainingDaysPerWeek = profile.trainingDaysPerWeek,
+            programWeeks = profile.programWeeks,
+            priorityExerciseIds = profile.priorityExerciseIds,
+            disabledExerciseIds = profile.disabledExerciseIds,
+            weekLayout = profile.weekLayout,
+            loadSchemes = profile.loadSchemes,
+            weekdays = profile.weekdays,
+        )
+        return DomainResult.Ok(updated)
+    }
+
     fun shiftDay(weekIndex: Int, sessionIndex: Int, newWeekday: Int): DomainResult<TrainingWeek> {
+        unfinishedDay(weekIndex, sessionIndex)?.let { return it }
         val week = week(weekIndex) ?: return DomainResult.Err("Неделя не найдена.")
         return when (val result = WeekAssembler.shiftDay(week, sessionIndex, newWeekday, catalog)) {
             is DomainResult.Ok -> {
@@ -269,7 +458,11 @@ class PasaLiftEngine(
         val recovered = DiaryRecovery.recordWorkout(
             catalog = catalog,
             state = recoveryState(programId),
-            workout = workout.copy(programId = programId),
+            workout = workout.copy(
+                programId = programId,
+                blockIndex = programs.firstOrNull { it.id == programId }?.block?.blockIndex ?: 1,
+                loggedAtMillis = workout.loggedAtMillis ?: System.currentTimeMillis(),
+            ),
         )
         applyRecovery(recovered)
         clearWorkoutDraft(programId)
@@ -287,11 +480,65 @@ class PasaLiftEngine(
                 completed = false,
                 exercises = emptyList(),
                 programId = activeProgramId,
+                blockIndex = activeProgram()?.block?.blockIndex ?: 1,
+                loggedAtMillis = System.currentTimeMillis(),
             ),
         )
         applyRecovery(recovered)
         clearWorkoutDraft()
         return recovered
+    }
+
+    fun startNextBlock(id: String? = activeProgramId): DomainResult<TrainingProgram> {
+        val current = programs.firstOrNull { it.id == id } ?: return DomainResult.Err("Программа не найдена.")
+        if (!SessionProgress.isProgramCompleted(current, diary)) {
+            return DomainResult.Err("Сначала выполните все дни текущей программы.")
+        }
+        val generation = generationProfile(current.id)
+        return when (val assembled = WeekAssembler.assembleBlock(catalog, generation, current.block.blockIndex + 1)) {
+            is DomainResult.Err -> assembled
+            is DomainResult.Ok -> {
+                val updated = current.copy(
+                    block = assembled.value,
+                    currentWeekIndex = 0,
+                    currentSessionIndex = 0,
+                    easierNextWeek = false,
+                )
+                programs = programs.map { if (it.id == current.id) updated else it }
+                activeProgramId = updated.id
+                DomainResult.Ok(updated, assembled.messages)
+            }
+        }
+    }
+
+    fun previewWorkout(logged: List<LoggedExercise>): List<String> {
+        val generation = generationProfile()
+        val lines = DiaryRecovery.previewChanges(catalog, generation, logged).toMutableList()
+        var next = generation
+        var easier = easierNextWeek
+        logged.forEach { item ->
+            val exercise = catalog.withProfile(next).firstOrNull { it.id == item.exerciseId } ?: return@forEach
+            val after = DiaryRecovery.previewProfile(catalog, next, item)
+            if (DiaryRecovery.needsEasierWeek(next, after, exercise, item)) easier = true
+            next = after
+        }
+        val week = currentWeek()
+        val lastDay = week != null && currentSessionIndex >= week.sessions.lastIndex
+        val lastWeek = program != null && currentWeekIndex >= program!!.weeks.lastIndex
+        when {
+            lastDay && lastWeek -> lines += "После записи программа будет закончена."
+            lastDay && ProgramRules.isDeloadWeek((week?.weekNumber ?: 0) + 1) ->
+                lines += "Следующая неделя будет легче."
+            easier -> lines += "Следующая неделя будет легче."
+            else -> lines += "Следующая неделя не будет легче."
+        }
+        return lines
+    }
+
+    fun clearManualSubstitution(fromId: String) {
+        profile = profile.copy(
+            manualSubstitutions = profile.manualSubstitutions.filterNot { it.fromExerciseId == fromId },
+        )
     }
 
     private fun recoveryState(programId: String? = activeProgramId) = RecoveryState(
@@ -301,6 +548,8 @@ class PasaLiftEngine(
         currentSessionIndex = programs.firstOrNull { it.id == programId }?.currentSessionIndex ?: currentSessionIndex,
         easierNextWeek = programs.firstOrNull { it.id == programId }?.easierNextWeek ?: easierNextWeek,
         currentWeekIndex = programs.firstOrNull { it.id == programId }?.currentWeekIndex ?: currentWeekIndex,
+        programId = programId,
+        blockIndex = programs.firstOrNull { it.id == programId }?.block?.blockIndex ?: 1,
     )
 
     private fun applyRecovery(recovered: RecoveryState) {
@@ -370,5 +619,13 @@ class PasaLiftEngine(
         val next = profile.manualSubstitutions.filterNot { it.fromExerciseId == fromId } +
             ManualSubstitution(fromId, toId)
         profile = profile.copy(manualSubstitutions = next)
+    }
+
+    private fun unfinishedDay(weekIndex: Int, sessionIndex: Int): DomainResult.Err? {
+        val program = activeProgram() ?: return DomainResult.Err("Программа не найдена.")
+        if (SessionProgress.isCompleted(diary, program.id, weekIndex, sessionIndex, program.block.blockIndex)) {
+            return DomainResult.Err("Выполненный день сохраняется как дневник и больше не правится.")
+        }
+        return null
     }
 }

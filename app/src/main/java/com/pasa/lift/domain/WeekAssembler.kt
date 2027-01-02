@@ -44,7 +44,7 @@ object WeekAssembler {
         val profile = sanitizeSchemes(catalog, profile)
         val priorities = PriorityResolver.resolve(catalog, profile)
         val calibration = ProfileRules.prioritiesNeedCalibration(profile)
-        val weekdays = WeekTemplates.weekdays(days)
+        val weekdays = WeekTemplates.sanitizeWeekdays(days, profile.weekdays)
         val slots = overlayPriorities(WeekTemplates.slotsFor(days, profile.weekLayout), catalog, profile, priorities)
         val messages = priorities.messages.toMutableList()
         val sessions = mutableListOf<TrainingSession>()
@@ -137,7 +137,7 @@ object WeekAssembler {
         val moved = exercises.removeAt(exerciseIndex)
         exercises.add(target, moved)
         val sessions = week.sessions.toMutableList()
-        sessions[sessionIndex] = session.copy(exercises = exercises)
+        sessions[sessionIndex] = session.copy(exercises = exercises, manuallyEdited = true)
         return DomainResult.Ok(recheckAfterEdit(week.copy(sessions = sessions), catalog, preserveOrder = true))
     }
 
@@ -170,7 +170,7 @@ object WeekAssembler {
         val updatedSessions = week.sessions.toMutableList()
         val exercises = session.exercises.toMutableList()
         exercises[exerciseIndex] = planned
-        updatedSessions[sessionIndex] = session.copy(exercises = exercises)
+        updatedSessions[sessionIndex] = session.copy(exercises = exercises, manuallyEdited = true)
         return DomainResult.Ok(recheckAfterEdit(week.copy(sessions = updatedSessions), catalog, preserveOrder = true))
     }
 
@@ -188,7 +188,92 @@ object WeekAssembler {
         val exercises = session.exercises.toMutableList()
         exercises[exerciseIndex] = exercise.copy(sets = sets)
         val sessions = week.sessions.toMutableList()
-        sessions[sessionIndex] = session.copy(exercises = exercises)
+        sessions[sessionIndex] = session.copy(exercises = exercises, manuallyEdited = true)
+        return DomainResult.Ok(recheckAfterEdit(week.copy(sessions = sessions), catalog, preserveOrder = true))
+    }
+
+    fun addExercise(
+        week: TrainingWeek,
+        sessionIndex: Int,
+        exercise: Exercise,
+        catalog: ExerciseCatalog,
+        profile: UserProfile,
+    ): DomainResult<TrainingWeek> {
+        val session = week.sessions.getOrNull(sessionIndex) ?: return DomainResult.Err("День не найден.")
+        if (session.exercises.any { it.exerciseId == exercise.id }) {
+            return DomainResult.Err("Это упражнение уже стоит в дне.")
+        }
+        if (session.exercises.size >= ProgramRules.MAX_EXERCISES_PER_SESSION) {
+            return DomainResult.Err("В тренировке не больше ${ProgramRules.MAX_EXERCISES_PER_SESSION} упражнений.")
+        }
+        ProgramEditorRules.catalogBlockReason(exercise, profile)?.let { reason ->
+            return DomainResult.Err("Это упражнение нельзя поставить: $reason.")
+        }
+        val planned = planExercise(
+            catalog = catalog,
+            profile = profile,
+            exercise = exercise,
+            slot = SessionSlot(exercise.pattern, ExerciseRole.ACCESSORY, exercise.id),
+            weekInBlock = week.weekInBlock,
+            calibration = false,
+            substitutedFrom = null,
+            schemes = profile.loadSchemes,
+        )
+        val sessions = week.sessions.toMutableList()
+        sessions[sessionIndex] = session.copy(exercises = session.exercises + planned, manuallyEdited = true)
+        return DomainResult.Ok(recheckAfterEdit(week.copy(sessions = sessions), catalog, preserveOrder = true))
+    }
+
+    fun addPlannedSet(
+        week: TrainingWeek,
+        sessionIndex: Int,
+        exerciseIndex: Int,
+        catalog: ExerciseCatalog? = null,
+    ): DomainResult<TrainingWeek> {
+        val session = week.sessions.getOrNull(sessionIndex) ?: return DomainResult.Err("День не найден.")
+        val exercise = session.exercises.getOrNull(exerciseIndex) ?: return DomainResult.Err("Упражнение не найдено.")
+        val last = exercise.sets.lastOrNull()
+        val added = PlannedSet(
+            kind = SetKind.WORKING,
+            reps = last?.reps ?: 5,
+            targetRpe = last?.targetRpe,
+            weightKg = last?.weightKg,
+            addedWeightKg = last?.addedWeightKg,
+        )
+        return replaceSets(week, sessionIndex, exerciseIndex, exercise.sets + added, catalog)
+    }
+
+    fun updatePlannedSet(
+        week: TrainingWeek,
+        sessionIndex: Int,
+        exerciseIndex: Int,
+        setIndex: Int,
+        reps: Int?,
+        targetRpe: Double?,
+        weightKg: Double?,
+        addedWeightKg: Double?,
+        catalog: ExerciseCatalog? = null,
+    ): DomainResult<TrainingWeek> {
+        val session = week.sessions.getOrNull(sessionIndex) ?: return DomainResult.Err("День не найден.")
+        val exercise = session.exercises.getOrNull(exerciseIndex) ?: return DomainResult.Err("Упражнение не найдено.")
+        val set = exercise.sets.getOrNull(setIndex) ?: return DomainResult.Err("Подход не найден.")
+        val sets = exercise.sets.toMutableList()
+        sets[setIndex] = set.copy(reps = reps, targetRpe = targetRpe, weightKg = weightKg, addedWeightKg = addedWeightKg)
+        return replaceSets(week, sessionIndex, exerciseIndex, sets, catalog)
+    }
+
+    private fun replaceSets(
+        week: TrainingWeek,
+        sessionIndex: Int,
+        exerciseIndex: Int,
+        sets: List<PlannedSet>,
+        catalog: ExerciseCatalog?,
+    ): DomainResult<TrainingWeek> {
+        val session = week.sessions[sessionIndex]
+        val exercises = session.exercises.toMutableList()
+        exercises[exerciseIndex] = exercises[exerciseIndex].copy(sets = sets)
+        val sessions = week.sessions.toMutableList()
+        sessions[sessionIndex] = session.copy(exercises = exercises, manuallyEdited = true)
         return DomainResult.Ok(recheckAfterEdit(week.copy(sessions = sessions), catalog, preserveOrder = true))
     }
 
@@ -196,7 +281,7 @@ object WeekAssembler {
         if (newWeekday !in 0..6) return DomainResult.Err("День недели указан неверно.")
         val session = week.sessions.getOrNull(sessionIndex) ?: return DomainResult.Err("День не найден.")
         val sessions = week.sessions.toMutableList()
-        sessions[sessionIndex] = session.copy(weekday = newWeekday)
+        sessions[sessionIndex] = session.copy(weekday = newWeekday, manuallyEdited = true)
         return DomainResult.Ok(recheckAfterEdit(week.copy(sessions = sessions.sortedBy { it.weekday }), catalog, preserveOrder = true))
     }
 
@@ -640,7 +725,7 @@ object WeekAssembler {
         val profile = sanitizeSchemes(catalog, profile)
         val priorities = PriorityResolver.resolve(catalog, profile)
         val calibration = ProfileRules.prioritiesNeedCalibration(profile)
-        val weekdays = WeekTemplates.weekdays(days)
+        val weekdays = WeekTemplates.sanitizeWeekdays(days, profile.weekdays)
         val slots = overlayPriorities(WeekTemplates.slotsFor(days, profile.weekLayout), catalog, profile, priorities)
         val sessions = slots.mapIndexed { index, sessionSlots ->
             val planned = sessionSlots.mapNotNull { slot ->
