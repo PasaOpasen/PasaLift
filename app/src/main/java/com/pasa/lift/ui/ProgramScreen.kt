@@ -985,7 +985,9 @@ private fun PlannedSetRow(
                         onChange(set.reps, rpe, set.weightKg, set.addedWeightKg)
                     }
                 }
-                TextButton(onClick = onRemove) { Text("Убрать", maxLines = 1, softWrap = false) }
+                Box(Modifier.width(SetDeleteWidth), contentAlignment = Alignment.Center) {
+                    DeleteIconButton(onClick = onRemove, compact = true)
+                }
             } else {
                 Box(Modifier.width(SetRepsWidth), contentAlignment = Alignment.CenterStart) {
                     OneLineText(Labels.plannedReps(set), style = MaterialTheme.typography.bodySmall)
